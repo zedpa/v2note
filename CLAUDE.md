@@ -52,11 +52,14 @@ v2note/
 6. 同步更新 `INDEX.md`（添加时放 Active，完成后移到 Completed）
 
 ### Phase 1b: Spec 审查（Agent 自审）
-1. Spec 写完后，**立即**用 `code-review-global` Agent 审查 spec 变更
-2. 审查要点：场景完整性、边界条件覆盖、与现有 spec 的一致性、接口约定可行性
-3. 主 Agent 根据审查结果修改 spec
-4. 修改完成后，将 spec 展示给用户确认
-5. ⚠️ 用户看到的 spec 必须已经经过审查和修正，不要让用户替你找问题
+1. Spec 写完后，**先运行** `npx -y tsx scripts/spec-lint.ts specs/<file>.md` 检查格式合规性
+   - 必须通过 spec-lint 后再进入语义审查，避免格式问题拖到 commit 阶段才发现
+2. 用 `code-review-global` Agent 审查 spec 变更
+3. 审查要点：场景完整性、边界条件覆盖、与现有 spec 的一致性、接口约定可行性
+4. 主 Agent 根据审查结果修改 spec
+5. 如果修改了 spec，**再次运行 spec-lint** 确认修改未引入新的格式问题
+6. 修改完成后，将 spec 展示给用户确认
+7. ⚠️ 用户看到的 spec 必须已经经过 lint + 审查和修正，不要让用户替你找问题
 
 ### Phase 2a: 生成 E2E 验收测试（主 Agent 执行）
 1. 从 spec 的「验收行为（E2E 锚点）」部分，生成 E2E 测试到 `e2e/` 目录
