@@ -2,7 +2,8 @@
 
 ## 项目概述
 V2Note（念念有路）是一个 AI 驱动的个人认知操作系统，重点方向是管理认知到行动之间映射管理，如待办，目标，项目，达成路径。
-核心模型：Strike（认知触动） → Bond（关系） → Cluster（聚类涌现）
+核心模型：Record（不可变原始输入） → processEntry Layer 1-3 AI 管线 → Wiki Page（知识文档） + Todo（待办行动）
+> ⚠️ 旧模型 Strike → Bond → Cluster 已在 migration 064 中全部废弃（DROP TABLE）。代码中不应再出现这些概念。
 技术栈：Next.js 16 / TypeScript / Supabase (PostgreSQL + pgvector) / Capacitor / Electron
 
 ## 项目结构
@@ -261,7 +262,7 @@ toLocalDateTime(ts)                        // 后端：给 AI/用户看的本地
 ## 🦌 产品核心原则
 
 - **混沌输入**：用户可以将人任何东西丢进来，散乱的感想，项目规划，文章，读书笔记，账单，行程，anything;
-- **结构涌现**：不做用户手动分类，主题/目标从 Strike 密度中自然长出
+- **结构涌现**：不做用户手动分类，主题/目标从 Record 积累中由 AI 编译为 Wiki Page 自然长出
 - **AI 沉默为主**：AI 只在每日回顾中汇报，不在别处打扰
-- **feel 排除逻辑链**：情感 Strike 只记录不分析，尊重用户感受自主权
+- **feel 排除逻辑链**：情感类 Record 只记录不分析，尊重用户感受自主权
 - **material 降权**：外部素材 salience 1/5~1/10，不参与涌现，只被动吸附

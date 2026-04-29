@@ -17,7 +17,7 @@ export interface LocalConfigPayload {
   existingTags?: string[];
 }
 
-export type SourceContext = "todo" | "timeline" | "chat" | "review";
+export type SourceContext = "todo" | "timeline" | "chat" | "review" | "im";
 
 /** 按页面上下文定义可用的 command 类型白名单，后续由 localConfig 覆盖 */
 const DEFAULT_COMMAND_WHITELIST: Record<string, string[]> = {

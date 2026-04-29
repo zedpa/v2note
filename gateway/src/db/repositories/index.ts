@@ -27,3 +27,5 @@ export * as wikiPageRepo from "./wiki-page.js";
 export * as wikiPageRecordRepo from "./wiki-page-record.js";
 export * as wikiPageLinkRepo from "./wiki-page-link.js";
 export * as userAgentRepo from "./user-agent.js";
+export * as imBindingRepo from "./im-binding.js";
+export * as imBindingCodeRepo from "./im-binding-code.js";

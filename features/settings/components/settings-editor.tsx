@@ -26,6 +26,7 @@ import {
 } from "@/features/capture/lib/floating-capture";
 import { Capacitor } from "@capacitor/core";
 import { SwipeBack } from "@/shared/components/swipe-back";
+import { IMBindingManager } from "./im-binding-manager";
 import schema from "../lib/settings-schema.json";
 
 interface SettingsEditorProps {
@@ -139,6 +140,14 @@ export function SettingsEditor({ onClose, onThemeChange }: SettingsEditorProps) 
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-4 py-4">
+          {/* IM 绑定管理 */}
+          <div className="mb-6">
+            <h3 className="text-xs font-semibold text-muted-foreground uppercase mb-3">
+              IM 绑定
+            </h3>
+            <IMBindingManager />
+          </div>
+
           {schema.sections.map((section) => (
             <div key={section.key} className="mb-6">
               <h3 className="text-xs font-semibold text-muted-foreground uppercase mb-3">
