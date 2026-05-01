@@ -297,6 +297,11 @@ export default function TimelinePage() {
                             {formatTime(r.created_at)}
                           </span>
                         )}
+                        {r.location_text?.startsWith('via ') && (
+                          <span className="text-xs text-bark/50 bg-bark/5 px-1.5 py-0.5 rounded">
+                            {r.location_text.replace('via ', '')}
+                          </span>
+                        )}
                         <span className="ml-auto text-sm">{getInputIcon(r.source)}</span>
                       </div>
 
@@ -305,7 +310,7 @@ export default function TimelinePage() {
                         className={`font-body text-sm leading-relaxed ${isExpanded ? '' : 'line-clamp-4'}`}
                         onClick={(e) => toggleExpand(r.id, e)}
                       >
-                        {typeof r.content === 'string' ? r.content : r.short_summary || r.source || r.id}
+                        {typeof r.content === 'string' ? r.content : r.transcript?.text || r.summary?.short_summary || r.short_summary || r.source || r.id}
                       </p>
 
                       {/* Media preview */}

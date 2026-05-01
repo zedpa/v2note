@@ -111,7 +111,7 @@ async function handleUnboundMessage(
     const minutes = Math.ceil(guardResult.retryAfterMs / 60_000);
     return {
       action: 'brute_force_locked',
-      replyText: `尝试次数过多，请 ${minutes} 分钟后再试。`,
+      replyText: `尝试次数过多，已锁定，请 ${minutes} 分钟后再试。`,
     };
   }
 
@@ -169,6 +169,15 @@ async function handleBoundMessage(
   limiter: RateLimiter,
   deps: MessageHandlerDeps,
 ): Promise<HandleResult> {
+  // 已绑定用户发送绑定码格式的消息 → 提示已绑定
+  if (msg.messageType === 'text' && isValidBindingCode(msg.text.trim())) {
+    return {
+      action: 'binding_already_bound',
+      replyText: '此账号已绑定 V2Note，无需重复绑定。如需更换账户，请先在 App 内解除绑定。',
+      userId,
+    };
+  }
+
   // 限流检查
   if (!limiter.check(userId)) {
     return {

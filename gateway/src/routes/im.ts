@@ -18,18 +18,28 @@ import { handleInboundMessage, type MessageHandlerDeps } from "../im/message-han
 import { parseTelegramUpdate, type TelegramUpdate } from "../im/telegram-adapter.js";
 import { adapterRegistry } from "../im/adapter-registry.js";
 import type { IMPlatform, InboundMessage } from "../im/types.js";
-import { recordRepo, todoRepo } from "../db/repositories/index.js";
+import { recordRepo, todoRepo, transcriptRepo, summaryRepo } from "../db/repositories/index.js";
 import { processEntry } from "../handlers/process.js";
 
 /** 生产环境依赖注入 */
 const productionDeps: MessageHandlerDeps = {
   createRecord: async (params) => {
+    // source 映射：IM 的 'text' → DB 的 'manual'，voice/image 直接对应
+    const sourceMap: Record<string, string> = { text: 'manual', voice: 'voice', image: 'image' };
     const record = await recordRepo.create({
       user_id: params.userId,
-      source: params.source,
-      source_type: params.sourceContext,
+      source: sourceMap[params.source] ?? 'manual',
+      source_type: 'think',
       status: 'uploaded',
+      location_text: `via ${params.metadata?.platform ?? 'im'}`,
     });
+
+    // 创建 transcript + summary（与 ingest.ts 文本路径一致）
+    if (params.text) {
+      await transcriptRepo.create({ record_id: record.id, text: params.text });
+      await summaryRepo.create({ record_id: record.id, short_summary: params.text.slice(0, 200) });
+    }
+
     return { id: record.id };
   },
   processEntry: async (params) => {
@@ -60,7 +70,7 @@ export function registerIMRoutes(router: Router): void {
    */
   router.post("/api/v1/im/binding/code", async (req, res) => {
     const auth = getAuthContext(req);
-    const body = await readBody<{ platform?: string }>(req);
+    const body = await readBody<{ platform?: string; _testExpiresInSeconds?: number }>(req);
 
     if (!body.platform || !VALID_PLATFORMS.includes(body.platform as IMPlatform)) {
       sendError(res, "Invalid platform", 400);
@@ -79,9 +89,12 @@ export function registerIMRoutes(router: Router): void {
     // 作废旧的未使用绑定码
     await imBindingCodeRepo.invalidateUserCodes(auth.userId, platform);
 
-    // 生成新绑定码（5 分钟有效）
+    // 生成新绑定码（默认 5 分钟有效，测试环境可覆盖）
     const code = generateBindingCode();
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+    const ttlMs = (process.env.NODE_ENV !== 'production' && typeof body._testExpiresInSeconds === 'number')
+      ? body._testExpiresInSeconds * 1000
+      : 5 * 60 * 1000;
+    const expiresAt = new Date(Date.now() + ttlMs);
 
     await imBindingCodeRepo.create({
       user_id: auth.userId,
