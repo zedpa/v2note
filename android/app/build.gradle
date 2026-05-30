@@ -1,6 +1,18 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+// Load signing properties from android/local.properties (gradle doesn't do this by default)
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    def localProps = new Properties()
+    localProps.load(new FileInputStream(localPropsFile))
+    localProps.each { name, value ->
+        if (!project.hasProperty(name)) {
+            project.ext.set(name, value)
+        }
+    }
+}
+
 android {
     namespace = "com.v2note.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -8,8 +20,8 @@ android {
         applicationId "com.v2note.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 18
-        versionName "0.1.4"
+        versionCode 31
+        versionName "0.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
