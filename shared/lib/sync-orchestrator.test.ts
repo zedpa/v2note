@@ -1265,3 +1265,184 @@ describe("regression: fix-cold-resume-silent-loss §8", () => {
     expect(pushCapture.mock.calls.length).toBe(baselinePushes);
   });
 });
+
+// ────────────────────────────────────────────────────────────────────
+// fix-gateway-url-mismatch 联动测试
+// ────────────────────────────────────────────────────────────────────
+
+describe("syncOrchestrator [regression: fix-gateway-url-mismatch]", () => {
+  beforeEach(async () => {
+    vi.useRealTimers();
+    await resetDB();
+    // 隔离 gateway-health 全局状态
+    const health = await import("./gateway-health");
+    health.__resetGatewayHealthForTest();
+  });
+
+  it("should_mark_gateway_healthy_when_push_succeeds", async () => {
+    // 场景 1.5：推送成功 → markGatewayHealthy → banner 自动消失
+    const rec = await captureStore.create({
+      kind: "chat_user_msg", text: "ok", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    // 预设为 unreachable 模拟"启动期探针失败"
+    health.markGatewayUnreachable("http://gw.test", "preset");
+    expect(health.getGatewayHealth().status).toBe("unreachable");
+
+    const opts = makeOpts();
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    const after = await captureStore.get(rec.localId);
+    expect(after?.syncStatus).toBe("synced");
+    expect(health.getGatewayHealth().status).toBe("ok");
+  });
+
+  it("should_mark_gateway_unreachable_when_push_fails_with_network_error", async () => {
+    // 网络类失败（code=network）→ markGatewayUnreachable
+    await captureStore.create({
+      kind: "chat_user_msg", text: "net", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    health.markGatewayHealthy();
+    expect(health.getGatewayHealth().status).toBe("ok");
+
+    const opts = makeOpts({
+      pushCapture: vi.fn(async () => {
+        throw { code: "network", message: "offline" };
+      }),
+    });
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    expect(health.getGatewayHealth().status).toBe("unreachable");
+  });
+
+  it("should_write_real_httpBase_when_default_markUnreachable_path_invoked", async () => {
+    // C2/C3 regression：默认路径（不注入 opts.markGatewayUnreachable）应通过
+    // getGatewayHttpUrl() 读取真实地址，而不是写死的 "(sync)" 占位
+    await captureStore.create({
+      kind: "chat_user_msg", text: "diag", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    health.markGatewayHealthy();
+
+    // 注入 localStorage 覆盖以稳定预期 httpBase
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("voicenote:gatewayHttpUrl", "http://probe-target.test");
+    }
+
+    const opts = makeOpts({
+      pushCapture: vi.fn(async () => {
+        throw { code: "network", message: "offline" };
+      }),
+      // 关键：不传 markGatewayUnreachable，走默认路径
+    });
+    delete (opts as { markGatewayUnreachable?: unknown }).markGatewayUnreachable;
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    const s = health.getGatewayHealth();
+    expect(s.status).toBe("unreachable");
+    if (s.status === "unreachable") {
+      // 应写入真实 base，不是 "(sync)" 占位
+      expect(s.httpBase).toBe("http://probe-target.test");
+      expect(s.httpBase).not.toBe("(sync)");
+    }
+
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("voicenote:gatewayHttpUrl");
+    }
+  });
+
+  it("should_mark_gateway_unreachable_when_push_fails_with_push_timeout", async () => {
+    // push_timeout 也算连接类失败 → unreachable
+    await captureStore.create({
+      kind: "chat_user_msg", text: "to", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    health.markGatewayHealthy();
+
+    const opts = makeOpts({
+      pushCapture: vi.fn(async () => {
+        throw { code: "push_timeout", message: "timeout" };
+      }),
+    });
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    expect(health.getGatewayHealth().status).toBe("unreachable");
+  });
+
+  it("should_NOT_mark_gateway_unreachable_when_push_fails_with_401", async () => {
+    // 401 是鉴权问题，不算通道异常 → 不影响 gatewayHealth
+    await captureStore.create({
+      kind: "chat_user_msg", text: "auth", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    health.markGatewayHealthy();
+    expect(health.getGatewayHealth().status).toBe("ok");
+
+    const opts = makeOpts({
+      pushCapture: vi.fn(async () => {
+        throw { status: 401, code: "auth", message: "unauthorized" };
+      }),
+    });
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    // 401 不改变 gateway health
+    expect(health.getGatewayHealth().status).toBe("ok");
+  });
+
+  it("should_NOT_mark_gateway_unreachable_when_push_fails_with_403", async () => {
+    await captureStore.create({
+      kind: "chat_user_msg", text: "fb", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    health.markGatewayHealthy();
+
+    const opts = makeOpts({
+      pushCapture: vi.fn(async () => {
+        throw { status: 403, code: "forbidden", message: "forbidden" };
+      }),
+    });
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    expect(health.getGatewayHealth().status).toBe("ok");
+  });
+
+  it("should_NOT_mark_gateway_unreachable_when_push_fails_with_422_bad_request", async () => {
+    await captureStore.create({
+      kind: "chat_user_msg", text: "br", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const health = await import("./gateway-health");
+    health.markGatewayHealthy();
+
+    const opts = makeOpts({
+      pushCapture: vi.fn(async () => {
+        throw { status: 422, code: "bad_request", message: "schema" };
+      }),
+    });
+    const orch = createSyncOrchestrator(opts);
+    await orch.flushNow();
+
+    expect(health.getGatewayHealth().status).toBe("ok");
+  });
+});
+

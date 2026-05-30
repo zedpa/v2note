@@ -10,7 +10,7 @@
 6. superseded 状态的 spec 已被合并，永远不要引用它们，使用 superseded_by 指向的文件
 -->
 
-> 最后更新：2026-04-28 | 共 114 个 spec（9 active / 6 draft / 69 completed / 31 superseded / 3 deprecated）
+> 最后更新：2026-05-02 | 共 114 个 spec（6 active / 6 draft / 72 completed / 31 superseded / 3 deprecated）
 
 ## 🔵 Active（当前有效，可直接引用和修改）
 
@@ -23,13 +23,11 @@
 | 065 | 附件持久化 + RAG | infra | attachment-persistence.md | Phase 1 ✅ 已实现；Phase 2 文档分块 RAG 待开发 |
 | 071 | 并发扩容方案 | infra | concurrency-scaling.md | |
 | 099 | 主题生命周期 | cognitive | topic-lifecycle.md | Harvest AI摘要生成待完成 |
-| cognitive-wiki-core | 认知 Wiki — 核心模型与编译管线 | cognitive | cognitive-wiki-core.md | 概述/数据模型/实时 Ingest/每日编译（拆自 cognitive-wiki.md） |
-| cognitive-wiki-lifecycle | 认知 Wiki — 搜索、热力与前端适配 | cognitive | cognitive-wiki-lifecycle.md | 搜索/热力/前端适配/迁移/验收行为/边界（拆自 cognitive-wiki.md） |
-| cognitive-wiki-migration | 认知 Wiki — 依赖、接口与实施阶段 | cognitive | cognitive-wiki-migration.md | 依赖/接口/砍掉模块/Batch 1-4 Phases/备注（拆自 cognitive-wiki.md） |
 | 087 | 鸿蒙 HarmonyOS NEXT 适配 | infra | harmony-support.md | WebView壳+JSBridge+前端适配层 |
 | 132 | IM 平台网关 — 多平台消息接入与用户隔离 | infra | im-gateway.md | Phase 1 Telegram MVP |
 | fix-chat-quality | AI 对话质量 A/B 测试基础设施 | chat | fix-chat-quality.md | 离线测试增强+多Provider+在线实验+指标分析 |
 | 131 | 全局快速捕获 — 闪念胶囊式 App 外录入 | voice | global-quick-capture.md | Phase A 通知栏/B 悬浮气泡/C iOS Shortcuts |
+| fix-gateway-url-mismatch | Fix: 网关 WS/HTTP 端点错配导致录音静默丢失 | infra | fix-gateway-url-mismatch.md | v0.3.1 现网修复 + 加固探针 |
 ## 🟡 Draft（规划中，尚未开始实施）
 
 | id | title | domain | file |
@@ -44,6 +42,9 @@
 
 | id | title | domain | file |
 |----|-------|--------|------|
+| cognitive-wiki-core | 认知 Wiki — 核心模型与编译管线 | cognitive | cognitive-wiki-core.md |
+| cognitive-wiki-lifecycle | 认知 Wiki — 搜索、热力与前端适配 | cognitive | cognitive-wiki-lifecycle.md |
+| cognitive-wiki-migration | 认知 Wiki — 依赖、接口与实施阶段 | cognitive | cognitive-wiki-migration.md |
 | 125 | 待办写入系统日历 & 闹钟 | todo | todo-calendar-alarm.md |
 | 092 | 留存分析 | onboarding | onboarding-retention-analytics.md |
 | 110 | UI/UX 全局审查与改进 | design | ui-ux-audit.md |

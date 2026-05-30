@@ -2,10 +2,11 @@
  * SyncStatusBanner 单元测试
  *
  * regression: fix-cold-resume-silent-loss (Phase 7 §5.2)
+ * regression: fix-gateway-url-mismatch（扩展 unreachable 状态）
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, act } from "@testing-library/react";
+import { render, act, fireEvent } from "@testing-library/react";
 import React from "react";
 
 // 在 import 组件前 mock gateway-client
@@ -202,5 +203,221 @@ describe("SyncStatusBanner [regression: fix-cold-resume-silent-loss]", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(queryByTestId("sync-status-banner")).toBeNull();
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────
+// fix-gateway-url-mismatch：HTTP 通道不可达告警
+// ────────────────────────────────────────────────────────────────────
+
+describe("SyncStatusBanner gateway unreachable [regression: fix-gateway-url-mismatch]", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    mockClient.__reset();
+    // 默认 ws=open + online，保证 fix-cold-resume-silent-loss 的 banner 不会显示
+    mockClient._status = "open";
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => true,
+    });
+    const health = await import("@/shared/lib/gateway-health");
+    health.__resetGatewayHealthForTest();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("should_render_unreachable_banner_when_gateway_health_is_unreachable", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "test reason");
+
+    const { queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    const banner = queryByTestId("gateway-unreachable-banner");
+    expect(banner).not.toBeNull();
+    // 主文案
+    expect(banner?.textContent).toContain("同步通道异常");
+    // 副文案
+    expect(banner?.textContent).toContain(
+      "服务器地址或网络异常，点击重试或前往设置检查",
+    );
+  });
+
+  it("should_NOT_render_unreachable_banner_when_gateway_health_is_ok", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayHealthy();
+
+    const { queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(queryByTestId("gateway-unreachable-banner")).toBeNull();
+  });
+
+  it("should_NOT_render_unreachable_banner_when_gateway_health_is_unknown", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.__resetGatewayHealthForTest();
+    // status=unknown：初始状态，探针未跑
+
+    const { queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(queryByTestId("gateway-unreachable-banner")).toBeNull();
+  });
+
+  it("should_auto_hide_unreachable_banner_when_health_recovers_to_ok", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    const { queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(queryByTestId("gateway-unreachable-banner")).not.toBeNull();
+
+    // 模拟 sync-orchestrator 推送成功调用 markHealthy
+    act(() => {
+      health.markGatewayHealthy();
+    });
+
+    expect(queryByTestId("gateway-unreachable-banner")).toBeNull();
+  });
+
+  it("should_show_retry_button_inside_unreachable_banner", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    const { queryByTestId, getByRole } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(queryByTestId("gateway-unreachable-banner")).not.toBeNull();
+
+    const retryBtn = getByRole("button", { name: /重试/ });
+    expect(retryBtn).toBeTruthy();
+    expect(retryBtn.textContent).toBe("重试");
+  });
+
+  it("should_show_checking_label_when_retry_button_clicked", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    // 让探针保持 pending，按钮应一直显示"检查中"
+    let releaseFetch!: (r: Response) => void;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        () =>
+          new Promise<Response>((r) => {
+            releaseFetch = r;
+          }),
+      );
+
+    const { getByRole } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    const retryBtn = getByRole("button", { name: /重试/ });
+    act(() => {
+      fireEvent.click(retryBtn);
+    });
+
+    // 探针进行中 → 按钮变"检查中"
+    expect(retryBtn.textContent).toMatch(/检查中/);
+    // disabled 防止重复点
+    expect((retryBtn as HTMLButtonElement).disabled).toBe(true);
+
+    // 解除 pending
+    await act(async () => {
+      releaseFetch(new Response("ok", { status: 200 }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fetchSpy.mockRestore();
+  });
+
+  it("should_hide_banner_when_retry_probe_returns_ok", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+
+    const { getByRole, queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    const retryBtn = getByRole("button", { name: /重试/ });
+    await act(async () => {
+      fireEvent.click(retryBtn);
+      // 让 microtask + macrotask 跑完
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+      await Promise.resolve();
+    });
+
+    // 探针返回 200 → 健康状态切到 ok → banner 消失
+    expect(queryByTestId("gateway-unreachable-banner")).toBeNull();
+    fetchSpy.mockRestore();
+  });
+
+  it("should_keep_banner_when_retry_probe_still_fails", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("oops", { status: 500 }));
+
+    const { getByRole, queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    const retryBtn = getByRole("button", { name: /重试/ });
+    await act(async () => {
+      fireEvent.click(retryBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+      await Promise.resolve();
+    });
+
+    // 仍然 unreachable → banner 保留
+    expect(queryByTestId("gateway-unreachable-banner")).not.toBeNull();
+    // 按钮回到"重试"
+    expect(retryBtn.textContent).toBe("重试");
+    fetchSpy.mockRestore();
+  });
+
+  it("should_NOT_expose_httpBase_or_reason_in_banner_ui", async () => {
+    // spec 接口约定：不在 banner 上展示完整 httpBase 与 reason
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable(
+      "http://internal-host.example.com:9999",
+      "服务端错误 500",
+    );
+
+    const { queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    const banner = queryByTestId("gateway-unreachable-banner");
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent ?? "").not.toContain("internal-host.example.com");
+    expect(banner?.textContent ?? "").not.toContain("9999");
+    expect(banner?.textContent ?? "").not.toContain("服务端错误 500");
   });
 });

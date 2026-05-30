@@ -177,6 +177,13 @@ updated: 2026-04-23
 并且 (And)    不删除 IndexedDB 缓存
 ```
 
+#### 场景 1.4.4: App 启动时检查同步通道（详见 fix-gateway-url-mismatch.md）
+
+App 启动时除了恢复 pending_retry 条目外，还需要主动探测 HTTP 通道可达性：
+若探针失败 → 全局顶部显示「同步通道异常」告警条幅；若推送成功 → 自动消失。
+详细行为契约（探针判定矩阵 / 重试按钮 / 与 sync-orchestrator 联动）见
+`specs/fix-gateway-url-mismatch.md`。
+
 ### 1.5 本地录音管理（用户控制）
 
 > 复用日记条目展开后的三点菜单（notes-timeline.tsx:600-640，已有编辑/复制/删除）

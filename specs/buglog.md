@@ -482,3 +482,28 @@
 - **修复**：(1) 前端分为「主题」区和「目标」区；(2) 空 page opacity 弱化+快捷归档；(3) 排序改为 recordCount DESC；(4) goal 在 topic 子树中带 ⭐ 标记
 - **教训**：排序优化时注意前端是否有 hardcoded 的分组判断文本（如"其他"），后端改动后端的 fallback 文本要保持一致
 - **已提炼**：❌ 首次出现
+
+### [2026-05-30] [bug] 网关 WS/HTTP 端点错配导致录音静默丢失（v0.3.1）
+- **现象**：v0.3.1 客户端切换到服务器后，用户录音能看到 ASR 文字识别，但松手后没有日记出现，重启 App 后仍丢失。
+- **根因**：env 配的是 `ws://47.99.68.126:3001`（WS upgrade 通），但生产 HTTP API 实际在 `http://v2note.online` 上（nginx 反代）。客户端 `gateway-url.ts:getGatewayHttpUrl()` 用字符串替换从 WS 派生 HTTP URL，得到 `http://47.99.68.126:3001` —— curl exit 52（TCP 通但 HTTP 协议不响应）。captureStore 本地写入 OK，但 sync-orchestrator 推送一直 network 失败，时间线只显示已同步的 server records，所以用户看不到。
+- **修复**：
+  - 立即：`.env.local` 改为 `ws://v2note.online`，重新构建发布 APK
+  - 加固：
+    - WS/HTTP URL 解耦（新增 `NEXT_PUBLIC_GATEWAY_HTTP_URL` env + `voicenote:gatewayHttpUrl` localStorage）
+    - 新增 `shared/lib/gateway-health.ts` 启动期探针（3 秒超时，AbortController，401/403 不算 unreachable，404/5xx/超时/网络错误才算）
+    - SyncStatusBanner 新增 unreachable 分支 + 重试按钮（不暴露 IP/reason 给用户）
+    - sync-orchestrator 推送成功/失败联动 markGatewayHealthy/markGatewayUnreachable（autoVm-recovery）
+    - 探针单飞防护
+- **回归测试**：
+  - `shared/lib/gateway-url.test.ts`（14 个）
+  - `shared/lib/gateway-health.test.ts`（17 个，含单飞测试）
+  - `shared/lib/sync-orchestrator.test.ts`（追加 7 个）
+  - `components/layout/sync-status-banner.test.tsx`（追加 9 个）
+  - `e2e/fix-gateway-url-mismatch.spec.ts`（4 个行为，E2E 基础设施 hang 暂未跑）
+  - 全量 895 测试通过
+- **教训**：
+  - **WS endpoint 可达 ≠ HTTP endpoint 可达**。反代场景下，WS upgrade 可能在 IP:port 工作但纯 HTTP 路径走域名。env 配置时不能只验证 WS 连通就认为整条链路通。
+  - **静默失败的 UX 反模式**：sync-orchestrator 把 network 失败标记为保持 captured + 重试，时间线只读 server records，整个失败被压到调试日志，新用户根本注意不到。任何用户输入失败必须有显式视觉反馈。
+  - **诊断信息泄漏 vs 完全隐藏**：spec 一度让 banner 展示 `httpBase` 给用户 → 暴露内网 IP + mobile 端溢出。最终方案：banner 文案脱敏（只说通道异常），完整诊断写 console.warn。
+- **已提炼**：❌ 首次出现
+

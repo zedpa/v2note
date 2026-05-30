@@ -26,6 +26,13 @@ import {
   peekGuestBatchId as defaultPeekGuestBatchId,
   getLastLoggedInUserId as defaultGetLastLoggedInUserId,
 } from "./guest-session";
+// fix-gateway-url-mismatch：推送成功/连接类失败时联动 banner 状态。
+// 直接 import 静态符号；ts 端为纯模块，无 side effect，SSR 安全。
+import {
+  markGatewayHealthy as defaultMarkGatewayHealthy,
+  markGatewayUnreachable as defaultMarkGatewayUnreachable,
+} from "./gateway-health";
+import { getGatewayHttpUrl } from "./gateway-url";
 
 export interface PushResult {
   serverId: string;
@@ -90,6 +97,17 @@ export interface SyncOrchestratorOptions {
    * onStatusChange 不回放当前状态；仅靠回调会错过订阅前已发生的 open 边沿。
    */
   getCurrentWsStatus?: () => "connecting" | "open" | "closed";
+  /**
+   * fix-gateway-url-mismatch：推送成功时调用，标记 HTTP 通道恢复正常（banner 自动消失）。
+   * 默认指向 gateway-health.markGatewayHealthy；测试可注入 mock。
+   */
+  markGatewayHealthy?: () => void;
+  /**
+   * fix-gateway-url-mismatch：推送因网络/超时/5xx 失败时调用，标记 HTTP 通道异常。
+   * 401/403/422 等鉴权或参数错误**不**触发此回调。
+   * 默认指向 gateway-health.markGatewayUnreachable；测试可注入 mock。
+   */
+  markGatewayUnreachable?: (code: string, message: string) => void;
 }
 
 interface OrchestratorState {
@@ -114,6 +132,23 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
   const getCurrentUser = opts.getCurrentUser ?? (() => null);
   const peekBatch = opts.peekGuestBatchId ?? defaultPeekGuestBatchId;
   const getLastUser = opts.getLastLoggedInUserId ?? defaultGetLastLoggedInUserId;
+  // fix-gateway-url-mismatch：默认绑定到 gateway-health 全局状态，
+  // 测试可通过 opts 注入 mock 覆盖。
+  const markHealthy = opts.markGatewayHealthy ?? defaultMarkGatewayHealthy;
+  // C2/C3 fix：默认路径读真实 httpBase，避免诊断信息丢失
+  // （spec 接口约定要求 console.warn 写完整诊断）
+  const markUnreachable: (code: string, message: string) => void =
+    opts.markGatewayUnreachable
+      ? opts.markGatewayUnreachable
+      : (code, message) => {
+          let base = "(unknown)";
+          try {
+            base = getGatewayHttpUrl();
+          } catch {
+            // SSR 或异常环境 — 保留 unknown 占位
+          }
+          defaultMarkGatewayUnreachable(base, `${code}: ${message}`);
+        };
 
   const state: OrchestratorState = {
     running: false,
@@ -253,6 +288,12 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
       }
 
       // 网络 / 5xx / 超时（push_timeout）/ 其他 → 保持 captured，下次重试
+      // fix-gateway-url-mismatch：连接类失败 → 标记通道不可达，触发 banner 显示
+      try {
+        markUnreachable(err.code ?? "network", err.message);
+      } catch {
+        // banner 标记失败不应阻塞 worker
+      }
       if (retryCount >= maxRetry) {
         await captureStore.update(record.localId, {
           syncStatus: "failed",
@@ -429,6 +470,12 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
                 });
                 // 推送成功 → 重置 auth 计数
                 state.authRefreshCount = 0;
+                // fix-gateway-url-mismatch 场景 1.5：推送成功 → 标记通道恢复
+                try {
+                  markHealthy();
+                } catch {
+                  // banner 标记失败不应阻塞 worker
+                }
               } catch (e) {
                 if (e instanceof CaptureNotFoundError) {
                   log("warn", `[sync] capture ${record.localId} vanished before ack`);

@@ -4,21 +4,32 @@
  * SyncStatusBanner — 全局同步状态条
  *
  * regression: fix-cold-resume-silent-loss (Phase 7 §5.2)
+ * regression: fix-gateway-url-mismatch（扩展 unreachable 状态 + 重试按钮）
  *
  * 行为契约：
- *   - navigator.onLine === false → 灰色条"离线 · 已保存到本地，联网后自动同步"
- *   - 在线但 ws 连续 30 秒未能 OPEN → 黄色条"同步暂不可用 · 数据已安全保存"
- *   - 首次 mount 后前 15 秒 / resume 后前 15 秒 不显示任何条
+ *   - gatewayHealth.status === "unreachable" → 红色条「同步通道异常」+「重试」按钮
+ *     - 这是最高优先级（覆盖 offline / ws-unavailable）
+ *     - 不暴露 httpBase / reason 给用户（避免内网信息泄露）
+ *     - 点击重试 → 触发 probeGatewayHttp → 按钮变「检查中」直到探针返回
+ *   - navigator.onLine === false → 灰色条「离线 · 已保存到本地，联网后自动同步」
+ *   - 在线但 ws 连续 30 秒未能 OPEN → 黄色条「同步暂不可用 · 数据已安全保存」
+ *   - 首次 mount 后前 15 秒 / resume 后前 15 秒 不显示 ws-unavailable
  *   - 状态恢复后条消失（无残影）
- *   - 严禁阻塞点击（pointer-events-none on outer 也 OK，因为条内没有交互）
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { cn } from "@/lib/utils";
 import {
   getGatewayClient,
   type GatewayWsStatus,
 } from "@/features/chat/lib/gateway-client";
+import {
+  getGatewayHealth,
+  subscribeGatewayHealth,
+  probeGatewayHttp,
+  type GatewayHealthState,
+} from "@/shared/lib/gateway-health";
+import { getGatewayHttpUrl } from "@/shared/lib/gateway-url";
 
 type BannerState = "hidden" | "offline" | "ws-unavailable";
 
@@ -33,6 +44,12 @@ function readOnline(): boolean {
 
 export function SyncStatusBanner() {
   const [state, setState] = useState<BannerState>("hidden");
+  // fix-gateway-url-mismatch：订阅 gateway 健康状态
+  const [healthState, setHealthState] = useState<GatewayHealthState>(() =>
+    getGatewayHealth(),
+  );
+  // 按钮 loading 态：用户点击重试时设为 true，探针返回后归位
+  const [retrying, setRetrying] = useState(false);
 
   // 启动 / resume 时间戳；grace 窗口内禁止显示 ws-unavailable 条
   const graceStartRef = useRef<number>(Date.now());
@@ -44,6 +61,26 @@ export function SyncStatusBanner() {
   const onlineRef = useRef<boolean>(readOnline());
   // 定期评估的定时器
   const tickTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // fix-gateway-url-mismatch：订阅 gateway-health 全局状态
+  useEffect(() => {
+    setHealthState(getGatewayHealth());
+    const unsub = subscribeGatewayHealth((s) => setHealthState(s));
+    return unsub;
+  }, []);
+
+  // 重试按钮回调：触发一次探针
+  const handleRetry = useCallback(async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      await probeGatewayHttp({ httpBase: getGatewayHttpUrl() });
+    } catch {
+      // probeGatewayHttp 本身不抛错；防御性 catch
+    } finally {
+      setRetrying(false);
+    }
+  }, [retrying]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -152,6 +189,47 @@ export function SyncStatusBanner() {
       }
     };
   }, []);
+
+  // fix-gateway-url-mismatch：unreachable 是最高优先级
+  // 不会被 offline / ws-unavailable 抢占；用户必须先解决通道问题。
+  // 用户主动点击"重试"时探针进入 checking 状态——为避免 banner 闪烁，
+  // 在本地 retrying 期间继续显示 banner（按钮文案切到"检查中"）；
+  // 探针结束后根据真实 healthState 决定是否隐藏。
+  if (healthState.status === "unreachable" || retrying) {
+    return (
+      <div
+        role="alert"
+        aria-live="assertive"
+        data-testid="gateway-unreachable-banner"
+        className={cn(
+          "fixed top-0 left-0 right-0 z-50 px-4 py-2 text-xs",
+          "bg-red-600/95 text-white shadow-md",
+          "flex items-center justify-between gap-3",
+        )}
+      >
+        <div className="flex flex-col min-w-0 flex-1">
+          <span className="font-medium">同步通道异常</span>
+          <span className="opacity-90 text-[11px]">
+            服务器地址或网络异常，点击重试或前往设置检查
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={handleRetry}
+          disabled={retrying}
+          data-testid="gateway-unreachable-retry"
+          className={cn(
+            "shrink-0 rounded border border-white/40 px-3 py-1 text-[11px]",
+            "hover:bg-white/10 transition-colors",
+            "disabled:opacity-60 disabled:cursor-not-allowed",
+          )}
+          aria-label={retrying ? "正在检查同步通道" : "重试同步通道"}
+        >
+          {retrying ? "检查中" : "重试"}
+        </button>
+      </div>
+    );
+  }
 
   if (state === "hidden") return null;
 

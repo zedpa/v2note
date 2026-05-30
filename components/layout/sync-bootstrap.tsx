@@ -34,6 +34,10 @@ import { createPushCapture, type ChatPushClient } from "@/shared/lib/capture-pus
 // 静态导入安全（其他位置如 ensureWs / getChatClient 仍保留动态 import 以
 // 避免 diff 外溢）。
 import { getGatewayClient } from "@/features/chat/lib/gateway-client";
+// fix-gateway-url-mismatch：启动期执行一次 HTTP 通道可达性探针。
+// 失败时由 gateway-health 写入全局状态，SyncStatusBanner 订阅渲染告警。
+import { probeGatewayHttp } from "@/shared/lib/gateway-health";
+import { getGatewayHttpUrl } from "@/shared/lib/gateway-url";
 
 async function refreshAuth(): ReturnType<SyncOrchestratorOptions["refreshAuth"]> {
   try {
@@ -78,6 +82,12 @@ const pushCapture = createPushCapture({ getChatClient });
 
 export function SyncBootstrap() {
   useEffect(() => {
+    // fix-gateway-url-mismatch：启动期 HTTP 探针（fire-and-forget，不阻塞主流程）
+    // 失败时由 gateway-health 状态触发 SyncStatusBanner 显示 unreachable 告警。
+    probeGatewayHttp({ httpBase: getGatewayHttpUrl() }).catch(() => {
+      // probeGatewayHttp 内部已 swallow 所有错误；此处再兜底防御。
+    });
+
     const stop = startSyncOrchestrator({
       refreshAuth,
       ensureWs,
@@ -262,10 +272,14 @@ export function SyncBootstrap() {
             __captureStore?: typeof captureStore & { put: typeof e2ePut };
             __peekGuestBatchId?: typeof peekGuestBatchId;
             __getCurrentUser?: typeof getCurrentUser;
+            __syncOrchestrator?: { trigger: () => void };
           };
           w.__captureStore = Object.assign({}, captureStore, { put: e2ePut });
           w.__peekGuestBatchId = peekGuestBatchId;
           w.__getCurrentUser = getCurrentUser;
+          // fix-gateway-url-mismatch：E2E 需要手动触发 sync 来观察 banner 自动恢复行为
+          const { triggerSync } = await import("@/shared/lib/sync-orchestrator");
+          w.__syncOrchestrator = { trigger: triggerSync };
         } catch {
           // 测试辅助挂载失败不应影响产品功能
         }
@@ -405,6 +419,19 @@ export function SyncBootstrap() {
       }
       removeAppUrlListener?.();
       removeBubbleListener?.();
+      // C4 fix：cleanup dev-only 全局挂载点，避免 unmount/remount 后引用残留
+      if (process.env.NODE_ENV !== "production" && typeof window !== "undefined") {
+        const w = window as unknown as {
+          __captureStore?: unknown;
+          __peekGuestBatchId?: unknown;
+          __getCurrentUser?: unknown;
+          __syncOrchestrator?: unknown;
+        };
+        delete w.__captureStore;
+        delete w.__peekGuestBatchId;
+        delete w.__getCurrentUser;
+        delete w.__syncOrchestrator;
+      }
     };
   }, []);
 
