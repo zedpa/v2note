@@ -18,6 +18,12 @@ export interface UseVirtualListOptions {
   overscan?: number;
   /** 滚动容器 ref */
   parentRef: RefObject<HTMLElement | null>;
+  /**
+   * 虚拟内容相对 scroll element 顶部的偏移（px）。
+   * fix-virtual-scroll-blocks-main: 当 scroll element 是外层 main 但虚拟项
+   * 渲染在内层 wrap div 时使用，用于正确计算可见 window 范围。
+   */
+  scrollMargin?: number;
   /** 是否启用虚拟滚动，默认 true；空列表时应为 false */
   enabled?: boolean;
 }
@@ -47,6 +53,7 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
     estimateSize,
     overscan = 3,
     parentRef,
+    scrollMargin = 0,
     enabled = true,
   } = options;
 
@@ -55,6 +62,7 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
     getScrollElement: () => parentRef.current,
     estimateSize: () => estimateSize,
     overscan,
+    scrollMargin,
     // 启用动态测量
     measureElement: (el) => {
       if (!el) return estimateSize;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useRef, useCallback, useEffect, type ReactNode } from "react";
+import { useMemo, useState, useRef, useCallback, useEffect, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { MapPin, Clock, Trash2, X, CheckCircle2, Mic, Paperclip, MoreVertical, Pencil, Copy, RotateCcw, AlertTriangle, HardDrive, Bot, Globe, Quote, ChevronUp, ChevronRight, FileText, Image as ImageIcon, Save } from "lucide-react";
 import { useVirtualList } from "@/shared/hooks/use-virtual-list";
@@ -27,6 +27,12 @@ interface NotesTimelineProps {
   onOpenOverlay?: (name: string) => void;
   /** 注册刷新函数，供父组件调用（下拉刷新） */
   onRegisterRefresh?: (fn: () => Promise<boolean>) => void;
+  /**
+   * fix-virtual-scroll-blocks-main: 外部滚动容器引用（一般是父级 <main>）。
+   * 若提供 → 虚拟列表使用该元素作为 scroll element + 计算 scrollMargin。
+   * 若不提供 → 回退到组件内部 wrap div（向后兼容）。
+   */
+  scrollContainerRef?: RefObject<HTMLElement | null>;
 }
 
 interface DayGroup {
@@ -52,7 +58,7 @@ function parseDayGroup(dateStr: string): { day: number; monthWeekday: string } {
   return { day, monthWeekday: `${month}月 周${weekday}` };
 }
 
-export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, onOpenOverlay, onRegisterRefresh }: NotesTimelineProps) {
+export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, onOpenOverlay, onRegisterRefresh, scrollContainerRef }: NotesTimelineProps) {
   const { notes, loading, deleteNotes, updateNote, refetch, refresh, autoRefreshPaused } = useNotes(notebook, wikiPageFilter);
 
   // 注册刷新函数供父组件调用（下拉刷新）
@@ -155,14 +161,46 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
     return rows;
   }, [groups, insightText]);
 
-  // 虚拟滚动容器 ref — 绑定到父组件的滚动容器
+  // 虚拟滚动容器 ref — 内层 wrap div（虚拟项的位置锚点）
   const virtualParentRef = useRef<HTMLDivElement>(null);
+
+  // fix-virtual-scroll-blocks-main: 虚拟列表必须绑到真正滚动的元素
+  // 优先使用外部传入的 scroll container (main)，回退到内部 wrap div（向后兼容）
+  const effectiveScrollRef = scrollContainerRef ?? virtualParentRef;
+
+  // scrollMargin = virtualParentRef 相对 effectiveScrollRef 的 offsetTop
+  // 当 scroll element 是外层 main、虚拟项渲染在内层 wrap 时，
+  // virtualizer 需要这个偏移正确计算可见 window 范围。
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useEffect(() => {
+    if (scrollContainerRef === undefined) return;
+    const measure = () => {
+      const inner = virtualParentRef.current;
+      const outer = scrollContainerRef.current;
+      if (!inner || !outer) return;
+      // 计算 inner 相对 outer 的 offsetTop（含所有 offsetParent 链）
+      let top = 0;
+      let cur: HTMLElement | null = inner;
+      while (cur && cur !== outer) {
+        top += cur.offsetTop;
+        cur = cur.offsetParent as HTMLElement | null;
+      }
+      setScrollMargin(top);
+    };
+    measure();
+    // viewport / 内容变化时重新测量
+    const ro = new ResizeObserver(measure);
+    if (virtualParentRef.current) ro.observe(virtualParentRef.current);
+    if (scrollContainerRef.current) ro.observe(scrollContainerRef.current);
+    return () => ro.disconnect();
+  }, [scrollContainerRef]);
 
   const { virtualItems, totalSize, measureElement } = useVirtualList({
     count: flatRows.length,
     estimateSize: 120,
     overscan: 3,
-    parentRef: virtualParentRef,
+    parentRef: effectiveScrollRef,
+    scrollMargin,
     enabled: flatRows.length > 0,
   });
 
@@ -217,7 +255,7 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
 
   return (
     <>
-      <div ref={virtualParentRef} className="px-4 pt-2 pb-28 overflow-y-auto flex-1">
+      <div ref={virtualParentRef} className="px-4 pt-2 pb-28">
         {autoRefreshPaused && (
           <div
             data-testid="auto-refresh-paused"

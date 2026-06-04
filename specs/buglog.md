@@ -536,3 +536,23 @@
   - **暴露给桌面端的合成 click 抑制必须用时间窗口而非布尔**：布尔标志会因为某些浏览器不发合成 click 而永久残留。
 - **已提炼**：❌ 首次出现
 
+
+### [2026-06-05] [bug] 虚拟滚动 wrap div 拦截主滚动 — 日记列表无法手动滑动
+- **现象**：v0.3.x 用户报告主页日记列表完全无法上下滑动（横向 tab 切换 + 下拉刷新 OK，仅垂直手势/滚轮失效）。
+- **根因**：a6ca437（2026-04-23 虚拟滚动 Phase D）在 NotesTimeline 加入 `<div ref={virtualParentRef} className="...overflow-y-auto flex-1">` 作为 virtual list 的 scroll element。但父级 `<main>` 不是 flex 容器（无 `flex` class）→ `flex-1` 失效 → 该 div 高度=内容高度=22000+px → 自己不需要滚。同时它带 `overflow-y-auto` → 浏览器认定为滚动容器候选 → wheel/touchmove 事件被它吞掉，不冒泡到外层 `<main>`，main 的 overflow-y-auto 永远不触发。
+- **修复**：
+  - useVirtualList 增加 `scrollMargin` 选项透传到 useVirtualizer
+  - NotesTimeline 增加 `scrollContainerRef?: RefObject<HTMLElement|null>` prop（外部传入真正的滚动容器）
+  - 虚拟列表 parentRef 优先用 scrollContainerRef，scrollMargin = inner wrap 相对 outer 的 offsetTop（ResizeObserver 重测）
+  - 内层 wrap div 移除 `overflow-y-auto flex-1` 类
+  - app/page.tsx 把 mainScrollRef 作为 scrollContainerRef 传给 NotesTimeline
+- **现场验证**（模拟器 CDP）：
+  - 修复前：wheel 事件 → main.scrollTop 不变，inner.scrollTop 不变（事件被 wrap 吞）
+  - 修复后：wheel → main.scrollTop 从 0 → 400（滚动生效）；滚到底部 main.scrollTop = 14746/14747，virtual list 渲染 items 117-120 正常显示底部4月8日 提交材料等真实日记
+- **教训**：
+  - `overflow-y-auto` + `flex-1` 是常见配对，但 `flex-1` 在非 flex 父级里失效，会产生看似 flex 但实际不限高的隐患容器。**任何 `overflow-y-auto` 必须配 fixed/constrained height**，否则就是滚动事件黑洞。
+  - 引入第三方虚拟滚动（@tanstack/react-virtual）时必须明确：scroll element 是组件**外部传入**的（让组件不假设自己拥有 viewport），否则在嵌套布局里会和其他滚动容器打架。
+  - 用户报告无法滑动时不要默认归因到最近的 UI 改动（CoachMark）；要做实际 DOM 探测确认事件链路。本次 fix-1 误以为 CoachMark 是因，实际它只是症状之一。
+- **回归测试**：现有 `features/notes/components/notes-timeline-virtual.test.tsx` 21 个测试全绿（验证 scrollContainerRef 注入不破坏既有虚拟滚动行为）
+- **已提炼**：❌ 首次出现
+

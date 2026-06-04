@@ -945,6 +945,7 @@ export default function Page() {
             onOpenChat={handleOpenCommandChat}
             onOpenOverlay={openOverlay}
             onRegisterRefresh={(fn) => { diaryRefreshRef.current = fn; }}
+            scrollContainerRef={mainScrollRef}
           />
         </div>
         <div className={activeTab === "todo" ? "animate-tab-fade-in" : "hidden"}>
