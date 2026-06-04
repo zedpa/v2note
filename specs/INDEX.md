@@ -28,6 +28,7 @@
 | fix-chat-quality | AI 对话质量 A/B 测试基础设施 | chat | fix-chat-quality.md | 离线测试增强+多Provider+在线实验+指标分析 |
 | 131 | 全局快速捕获 — 闪念胶囊式 App 外录入 | voice | global-quick-capture.md | Phase A 通知栏/B 悬浮气泡/C iOS Shortcuts |
 | fix-gateway-url-mismatch | Fix: 网关 WS/HTTP 端点错配导致录音静默丢失 | infra | fix-gateway-url-mismatch.md | v0.3.1 现网修复 + 加固探针 |
+| fix-coach-mark-block-scroll | Fix: CoachMark 全屏遮罩拦截垂直滑动 + 老用户误触发 | ui | fix-coach-mark-block-scroll.md | overlay 改 touchmove 阈值 + 跳过按钮 + 老用户默认 guide-done |
 ## 🟡 Draft（规划中，尚未开始实施）
 
 | id | title | domain | file |

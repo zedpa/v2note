@@ -507,3 +507,32 @@
   - **诊断信息泄漏 vs 完全隐藏**：spec 一度让 banner 展示 `httpBase` 给用户 → 暴露内网 IP + mobile 端溢出。最终方案：banner 文案脱敏（只说通道异常），完整诊断写 console.warn。
 - **已提炼**：❌ 首次出现
 
+
+### [2026-06-04] [bug] CoachMark 全屏遮罩拦截垂直滑动 + 老用户升级误触发
+- **现象**：老用户升级到 v0.3.x 后报告主页无法上下滑动日记列表（横向 tab 切换 + 下拉刷新仍 OK），且莫名触发了点击引导（CoachMark）虽然他们是老用户。
+- **根因**：
+  1. `components/coach-mark.tsx` 的全屏点击层 `<div style={{position:'fixed', inset:0, zIndex:9998, cursor:'pointer'}} onClick={...} />` 消费整屏 touchmove，垂直 scroll 失效。spotlight 镂空（pointerEvents:none）让局部区域透传，所以下拉刷新和横向 tab 因事件路由差异仍能工作。
+  2. `app/page.tsx` 老用户分支只判断了 `onboarded:<uid>=true`，没考虑 `guide-done:<uid>` 是 CoachMark 后引入的 key，所有 v0.1.x/v0.2.x 时代老用户升级后第一次进入都会撞上 setShowGuide(true)。
+- **修复**：
+  - overlay 改方案 B：onTouchStart/Move/End React JSX prop（默认 passive，不 preventDefault），max(|Δx|,|Δy|) > 10 → swipe → 不前进；≤ 10 → tap → 前进
+  - 新增右上角「跳过」按钮（独立于 overlay 渲染，z-index 10001，env(safe-area-inset-top) fallback）
+  - 老用户分支（onboarded=true）：默认 setItem guide-done=true 并 setShowGuide(false)，永久不再弹（方案 Z）
+  - 抽出 `shared/lib/onboarding-helpers.ts:markGuideDoneIfOldUser` 纯函数，带 try/catch 防 QuotaExceeded
+- **Phase 3 对抗审查发现并修复**：
+  - C1: swipedRef 未在 touchstart 重置 → touchcancel 后用户卡死 → fix: touchstart 显式重置
+  - C2: suppressNextClickRef 布尔残留 → 桌面合法 click 被吞 → fix: 改时间戳窗口（Date.now() + 350ms）
+  - C3: 无效 touch 序列（无 touchstart 的 touchend）误判为前进 → fix: touchend 防御 touchStartRef
+  - C4: 账号切换后 showGuide 残留 → fix: 老用户分支 setShowGuide(false)
+  - M4: rect=null 时跳过按钮不渲染（违反 spec "mount 第一帧即可点"）→ fix: 在 rect 检查前独立返回 skip button
+- **回归测试**：
+  - `components/__tests__/coach-mark.test.tsx`（追加 9 个）
+  - `shared/lib/onboarding-helpers.test.ts`（5 个）
+  - `e2e/fix-coach-mark-block-scroll.spec.ts`（3 个行为）
+  - 全量 909 测试通过
+- **教训**：
+  - **全屏 fixed overlay 是手势黑洞**：任何 `position:fixed; inset:0` 上挂 onClick / addEventListener('touchmove') 都要审查是否会消费用户手势。默认应该 `touchAction: 'auto'` + JSX 默认 passive，不能 preventDefault。
+  - **新增 localStorage key 必须考虑老用户升级路径**：guide-done 这种功能性标记是 CoachMark 后引入的，所有老用户必然没有。新增同类 key 必须在该 key 不存在时显式定义老用户分支行为（强弹 / 静默标记 / 弹一次跳过）。
+  - **touch event 序列防御**：实现 touchstart/move/end 阈值判定时必须考虑 touchcancel、touchend 之外发生（拖到屏幕外）、touchend 无 touchstart 等异常序列。每个 ref 都要列清何时设、何时清。
+  - **暴露给桌面端的合成 click 抑制必须用时间窗口而非布尔**：布尔标志会因为某些浏览器不发合成 click 而永久残留。
+- **已提炼**：❌ 首次出现
+

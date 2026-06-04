@@ -19,6 +19,7 @@ import dynamic from 'next/dynamic';
 import { OfflineBanner } from "@/shared/components/offline-banner";
 import { fabNotify } from "@/shared/lib/fab-notify";
 import { CoachMark } from "@/components/coach-mark";
+import { markGuideDoneIfOldUser } from "@/shared/lib/onboarding-helpers";
 
 // Overlay 组件懒加载 — 非首屏可见，按需加载减少首屏 bundle
 const SearchView = dynamic(() => import('@/features/search/components/search-view').then(m => ({ default: m.SearchView })));
@@ -197,16 +198,23 @@ export default function Page() {
     const key = `v2note:onboarded:${user.id}`;
 
     // 1. 新格式 key 已标记 → 跳过
+    //    老用户升级路径（spec: fix-coach-mark-block-scroll 场景 3.1）：
+    //    若 guide-done 未写入则默认补写，**不**强弹 CoachMark，永久不再判断。
+    //    真正的新用户走 OnboardingSeed.onComplete/onSkip 显式触发 setShowGuide(true)。
     if (localStorage.getItem(key) === "true") {
-      if (localStorage.getItem(`v2note:guide-done:${user.id}`) !== "true") {
-        setShowGuide(true);
-      }
+      markGuideDoneIfOldUser(user.id, localStorage);
+      // C4 fix: 账号切换路径下 showGuide 可能已被前一账号置 true，
+      // 老用户分支命中必须显式关闭，否则破坏 spec 场景 3.1 "不强弹"承诺
+      setShowGuide(false);
       return;
     }
 
     // 2. 旧格式 key 兼容（代码升级前的标记）→ 迁移并跳过
     if (localStorage.getItem("v2note:onboarded") === "true") {
       localStorage.setItem(key, "true");
+      // 同 C4 修复：旧格式迁移也属于老用户路径
+      markGuideDoneIfOldUser(user.id, localStorage);
+      setShowGuide(false);
       return;
     }
 
