@@ -5,7 +5,10 @@ const config: CapacitorConfig = {
   appName: '念念有路',
   webDir: 'out',
   server: {
-    androidScheme: 'https',
+    // androidScheme: 'http' —— WebView 在 http://localhost 加载，可调用 ws:// 和 http://
+    // 后端（gateway）配 TLS 后改回 'https' + wss/https endpoints。
+    // 注意：scheme 改动会变更 WebView origin → 旧版用户 localStorage/IndexedDB 失效。
+    androidScheme: 'http',
   },
   plugins: {
     Keyboard: {
