@@ -198,7 +198,10 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
   const { virtualItems, totalSize, measureElement } = useVirtualList({
     count: flatRows.length,
     estimateSize: 120,
-    overscan: 3,
+    // fix-virtual-scroll-blocks-main 后续：原 overscan=3 在真实手指 flick 时
+    // virtualizer 跟不上 native 滚动 → 用户看到 ~3s 空白才追上。
+    // 提高到 15 → 预渲染 ~1800px (≈ 2 屏) buffer，覆盖典型 flick 距离。
+    overscan: 15,
     parentRef: effectiveScrollRef,
     scrollMargin,
     enabled: flatRows.length > 0,
