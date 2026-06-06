@@ -200,11 +200,11 @@ describe("NotesTimeline 虚拟滚动 (Phase D)", () => {
     render(<NotesTimeline />);
 
     // flatRows = 1 day-header + 200 note-cards = 201 行
-    // 虚拟化后只渲染 11 行（5 可见 + 3*2 overscan），其中第一行是 day-header
-    // 所以 timeline-card 数量为 10（11 行减去 1 个 day-header）
+    // overscan=15（fix-virtual-scroll-blocks-main 后续：从 3 提高到 15 覆盖 flick 距离）
+    // 可见 5 + overscan 上下 15*2 = 35 行；其中第 1 行为 day-header → 34 张 timeline-card
     const cards = screen.getAllByTestId("timeline-card");
     expect(cards.length).toBeLessThan(200);
-    expect(cards.length).toBe(10);
+    expect(cards.length).toBe(34);
   });
 
   // 场景 2.1: 虚拟滚动容器有正确的 totalSize 高度
@@ -266,7 +266,8 @@ describe("NotesTimeline 虚拟滚动 (Phase D)", () => {
     expect(registerRefresh).toHaveBeenCalled();
   });
 
-  // 场景 2.1: useVirtualList 被正确调用，传入 estimateSize=120, overscan=3
+  // 场景 2.1: useVirtualList 被正确调用，传入 estimateSize=120, overscan=15
+  // fix-virtual-scroll-blocks-main 后续：overscan 从 3 提高到 15 解决 flick 后空白
   it("should_call_useVirtualList_with_correct_config", async () => {
     const notes = makeNotes(50);
     await setMockNotes(notes);
@@ -279,7 +280,38 @@ describe("NotesTimeline 虚拟滚动 (Phase D)", () => {
 
     const lastCall = mockFn.mock.calls[mockFn.mock.calls.length - 1][0];
     expect(lastCall.estimateSize).toBe(120);
-    expect(lastCall.overscan).toBe(3);
+    expect(lastCall.overscan).toBe(15);
+  });
+
+  // ── regression: fix-timeline-card-hook-order ────────────────────
+  // bug：useCachedImage 在 3 个 early return (failed/pending_retry/isProcessing) 之后调用，
+  // status 切换时 hook 数量变化 → React "Rendered fewer hooks" 错误。
+  // ────────────────────────────────────────────────────────────────
+  describe("TimelineCard hook order (regression: fix-timeline-card-hook-order)", () => {
+    it("should_not_throw_when_rendering_pending_retry_status", async () => {
+      const note = makeNote({ id: "n1", status: "pending_retry", source: "voice", audio_path: "x.wav" });
+      await setMockNotes([note]);
+      // 不应该抛 React hook 顺序错误
+      expect(() => render(<NotesTimeline />)).not.toThrow();
+    });
+
+    it("should_not_throw_when_rendering_failed_status", async () => {
+      const note = makeNote({ id: "n2", status: "failed", source: "voice" });
+      await setMockNotes([note]);
+      expect(() => render(<NotesTimeline />)).not.toThrow();
+    });
+
+    it("should_not_throw_when_rerendering_with_status_change_from_pending_retry_to_completed", async () => {
+      // 渲染时是 pending_retry（走 early return 路径）
+      const noteA = makeNote({ id: "n3", status: "pending_retry", source: "voice", audio_path: "x.wav" });
+      await setMockNotes([noteA]);
+      const { rerender } = render(<NotesTimeline />);
+
+      // mock 切到 completed，触发 rerender（走完整渲染路径，原 bug 触发点）
+      const noteB = makeNote({ id: "n3", status: "completed", source: "voice", short_summary: "已完成" });
+      await setMockNotes([noteB]);
+      expect(() => rerender(<NotesTimeline />)).not.toThrow();
+    });
   });
 
   // loading 状态仍显示 skeleton（不触发虚拟滚动）

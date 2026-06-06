@@ -568,6 +568,25 @@ function TimelineCard({
     setMenuPos(null);
   }, [localCache, note.id, note.status, onDelete]);
 
+  // fix-timeline-card-hook-order: useCachedImage 必须在所有 early return 之前调用，
+  // 否则 status 在 failed/pending_retry/processing/completed 之间切换时
+  // hook 数量变化，React 抛 "Rendered fewer hooks than expected" 错误。
+  // isImage/isFile 纯计算（无 hook）也提到这里，因为 useCachedImage 依赖 isImage。
+  const isImage = note.source === "image" || (note.file_url != null && (
+    note.file_url.startsWith("data:image/") ||
+    /\.(jpg|jpeg|png|gif|webp|bmp|svg)(\?|$)/i.test(note.file_url)
+  ));
+  const isFile = !!(note.file_url && !isImage);
+
+  // 图片本地缓存（IndexedDB v2note-image-cache）
+  // spec: fix-oss-image-traffic-storm.md 场景 7/8 — 避免签名 URL 轮换导致重复下载，支持离线可见
+  const cachedImage = useCachedImage(
+    isImage ? note.id : null,
+    isImage ? note.file_url : null,
+  );
+  // loading 或 failed 期间不 fallback 到 OSS URL，否则 <img src> 会绕过缓存直接 fetch
+  const displaySrc = (cachedImage.loading || cachedImage.failed) ? null : (cachedImage.src ?? null);
+
   // spec: fix-oss-image-traffic-storm.md 场景 3 — 后端清扫将卡住的 uploading 置 failed
   // 前端展示"上传失败"+ 重试入口；覆盖 pending_retry 之外的 failed 情况
   if (note.status === "failed") {
@@ -686,21 +705,6 @@ function TimelineCard({
       : note.source_type === "material"
         ? "hsl(var(--muted-foreground))"
         : null;
-  const isImage = note.source === "image" || (note.file_url != null && (
-    note.file_url.startsWith("data:image/") ||
-    /\.(jpg|jpeg|png|gif|webp|bmp|svg)(\?|$)/i.test(note.file_url)
-  ));
-  const isFile = !!(note.file_url && !isImage);
-
-  // 图片本地缓存（IndexedDB v2note-image-cache）
-  // spec: fix-oss-image-traffic-storm.md 场景 7/8 — 避免签名 URL 轮换导致重复下载，支持离线可见
-  const cachedImage = useCachedImage(
-    isImage ? note.id : null,
-    isImage ? note.file_url : null,
-  );
-  // loading 或 failed 期间不 fallback 到 OSS URL，否则 <img src> 会绕过缓存直接 fetch
-  const displaySrc = (cachedImage.loading || cachedImage.failed) ? null : (cachedImage.src ?? null);
-
   // 只有正文被截断时才支持卡片body点击展开
   // 录音/附件/图片的展开由"原文"按钮独立处理（setExpanded(true)）
   const canExpand = isClamped;
