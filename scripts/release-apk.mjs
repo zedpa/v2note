@@ -98,11 +98,14 @@ const ossClient = new OSS({
   accessKeyId: process.env.OSS_ACCESS_KEY_ID,
   accessKeySecret: process.env.OSS_ACCESS_KEY_SECRET,
   bucket: process.env.OSS_BUCKET,
+  // 57MB APK 在慢网下可能 60s 上传不完；放宽到 5 分钟
+  timeout: 5 * 60 * 1000,
 });
 
 const ossKey = `releases/v2note-${version}-${versionCode}.apk`;
 const ossResult = await ossClient.put(ossKey, apkBuf, {
   headers: { "x-oss-object-acl": "public-read" },
+  timeout: 5 * 60 * 1000,
 });
 const downloadUrl = `https://oss.v2note.online/${ossKey}`;
 
