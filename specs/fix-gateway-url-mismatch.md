@@ -76,6 +76,36 @@ v0.3.1 客户端默认指向 `ws://47.99.68.126:3001`。WS upgrade 工作正常�
 并且 (And)    无需用户做任何额外操作
 ```
 
+### 场景 1.6: 告警显示期间顶栏可正常操作（regression: 2026-07-03 现场）
+
+```
+假设 (Given)  主页正在显示「同步通道异常」告警条幅
+当   (When)   用户点击顶栏的「待办」标签 / 「AI 聊天」按钮 / 侧边栏按钮
+那么 (Then)   对应操作正常响应（视图切换 / 聊天打开 / 侧边栏展开）
+并且 (And)    告警条幅不遮挡任何可交互控件（顶栏可见且可点击，条幅与顶栏各占独立空间）
+```
+
+**布局方案（实施约定）**：banner 挂在 `app/layout.tsx`，而各页面顶栏是各自独立
+`fixed top-0`（`app/page.tsx` 主顶栏、`app/home/page.tsx`、`app/map/page.tsx`、
+`app/goals/page.tsx`）——banner 改为 in-flow 占位**不会**推动这些脱离文档流的顶栏。
+采用 **CSS 变量方案**：banner 显示时把自身实际高度写入根节点 `--sync-banner-height`
+（隐藏时为 0），各 fixed 顶栏的 `top` 消费该变量偏移。约定：
+- banner 自身仍 fixed，但 `top` 需叠加 `safe-area-inset-top`（Android 状态栏/刘海）
+- 同一时刻至多渲染一条 banner（现有单条早返回逻辑升级为 invariant，写测试保护）
+- unreachable / offline / ws-unavailable 三态统一走该高度变量模型，避免多路径分裂
+- 接受 banner 出现/消失时内容位移（与系统级网络提示条行为一致）
+
+### 场景 1.7: 探针误报后任意成功请求即自愈（regression: 2026-07-03 现场）
+
+```
+假设 (Given)  启动探针失败（如 /health 被误配置），告警条幅显示中
+当   (When)   应用随后成功加载了任何数据（时间线 / 待办 / 简报正常显示出内容）
+那么 (Then)   告警条幅自动消失（数据能加载说明 HTTP 通道实际正常）
+并且 (And)    后续请求连续 2 次网络类失败时告警条幅重新出现
+```
+
+> 失/愈判定矩阵与双出口不变量见下方「接口约定 → 1.7 失/愈判定矩阵」。
+
 ## 2. WS / HTTP 端点独立配置
 
 > 场景 2.x 的"配置"动作由打包者（构建期 env）或开发者（运行期 localStorage 手动设置 + 重启）完成。本 fix 不交付调试 UI 入口；普通用户无须接触这些场景。
@@ -164,6 +194,19 @@ v0.3.1 客户端默认指向 `ws://47.99.68.126:3001`。WS upgrade 工作正常�
 2. 后台 sync-orchestrator 推送成功
 3. 告警条幅在 1 秒内自动消失，无须用户点击
 
+### 行为 5: 告警显示时顶栏可正常操作（场景 1.6）
+1. 用户在告警条幅显示的状态下点击顶栏「待办」标签
+2. 视图切换到待办（时段分组可见），条幅仍显示且不遮挡顶栏
+3. 用户点击「AI 聊天」按钮 → 聊天界面打开（「路路」标题可见）
+4. 用户返回后点击侧边栏按钮 → 侧边栏展开（「退出登录」可见）
+
+### 行为 6: 探针误报后数据请求成功即自愈（场景 1.7）
+1. 环境模拟事故现场：健康探针地址不可达 + 数据接口也不可达 → 打开 App 出现告警条幅
+2. 数据接口恢复（探针地址仍不可达），用户点击「待办」标签触发数据加载
+3. 数据加载成功后告警条幅自动消失（无须点重试）
+4. 数据接口再次全部中断，用户连续进行 2 次触发网络请求的操作（如切换标签/日期）
+5. 告警条幅重新出现
+
 ## 边界条件
 
 ### 探针判定矩阵
@@ -189,6 +232,20 @@ v0.3.1 客户端默认指向 `ws://47.99.68.126:3001`。WS upgrade 工作正常�
 - [ ] 用户在告警状态下完全没操作（也不点重试），通道一直异常 → banner 持续显示，不超时消失
 
 ## 接口约定
+
+### 1.7 失/愈判定矩阵（实施约定，必须与探针判定矩阵对齐）
+
+- **自愈（立即，无防抖）**：只要收到 HTTP 响应且 status ∈ 2xx/3xx/401/403/业务 4xx
+  （400/404/409/422）→ `markGatewayHealthy()`。注意 `api.ts` 对 `!res.ok` 会 throw，
+  heal 判定基于「收到响应 + status 分类」，**不是**「request() 未抛错」
+- **失败（防抖，连续 N=2 才升级）**：网络 reject / 超时 / 5xx → 计数 +1；
+  连续 2 次 → `markGatewayUnreachable(getGatewayHttpUrl(), reason)`；任何 heal 信号清零计数
+  （注意真实签名是 `(httpBase, reason)`，非 `(code, message)`）
+- 5xx 既不 heal 也计入失败（与探针矩阵一致）
+- **双出口不变量**：网关 HTTP 请求只允许走 `shared/lib/api.ts` 的 `request()` 或
+  `sync-orchestrator` 的推送 fetch，两处都必须维护健康信号；禁止绕过的裸 fetch
+- **与 2.4 正交**：2.4（WS 正常 + HTTP 真故障）下所有 HTTP 请求失败 → heal 永不触发，
+  banner 正确保持；此正交性必须有回归测试
 
 ### env / localStorage 优先级
 
@@ -239,21 +296,37 @@ type GatewayHealthState =
 
 ## 实施清单
 
-- [ ] `shared/lib/gateway-url.ts`：加入 `NEXT_PUBLIC_GATEWAY_HTTP_URL` 与 `STORAGE_HTTP_KEY` 解析，导出独立的 `getGatewayHttpUrl()` 优先级链
-- [ ] `shared/lib/gateway-health.ts`（新增）：`probeGatewayHttp()` + `GatewayHealthState` 类型 + `markGatewayHealthy()` / `markGatewayUnreachable()` 钩子
-- [ ] 全局 sync 状态：在 `components/sync/` 现有模块中扩展 `gatewayHealth` 字段 + 状态更新动作（不新建 store）
-- [ ] `shared/lib/sync-orchestrator.ts`：在推送成功 / 连接类失败时联动调用 `markGatewayHealthy` / `markGatewayUnreachable`
-- [ ] `components/layout/sync-status-banner.tsx` 或等效：unreachable 分支渲染 + 重试按钮
-- [ ] `components/sync-bootstrap.tsx`：挂启动期 `probeGatewayHttp()` 一次
-- [ ] `.env.local`：改为 `ws://v2note.online`（**已在本会话完成**）
+- [x] `shared/lib/gateway-url.ts`：加入 `NEXT_PUBLIC_GATEWAY_HTTP_URL` 与 `STORAGE_HTTP_KEY` 解析，导出独立的 `getGatewayHttpUrl()` 优先级链
+- [x] `shared/lib/gateway-health.ts`（新增）：`probeGatewayHttp()` + `GatewayHealthState` 类型 + `markGatewayHealthy()` / `markGatewayUnreachable()` 钩子
+- [x] 全局 sync 状态：在 `components/sync/` 现有模块中扩展 `gatewayHealth` 字段 + 状态更新动作（不新建 store）
+- [x] `shared/lib/sync-orchestrator.ts`：在推送成功 / 连接类失败时联动调用 `markGatewayHealthy` / `markGatewayUnreachable`
+- [x] `components/layout/sync-status-banner.tsx` 或等效：unreachable 分支渲染 + 重试按钮
+- [x] `components/sync-bootstrap.tsx`：挂启动期 `probeGatewayHttp()` 一次
+- [x] `.env.local`：改为 `ws://v2note.online`（已完成，后调整为 WS 直连 IP:3001 + HTTP 走域名）
 - [ ] `README.md`：增加 endpoint 配置矩阵章节（WS / HTTP / dev / prod 四种）
-- [ ] `specs/recording-resilience.md`：1.4 节末尾补充 "1.4.4: App 启动时检查同步通道（详见 fix-gateway-url-mismatch.md）"
-- [ ] 单元测试：
+- [x] `specs/recording-resilience.md`：1.4 节末尾补充 "1.4.4: App 启动时检查同步通道（详见 fix-gateway-url-mismatch.md）"
+- [x] 单元测试：
   - `shared/lib/gateway-url.test.ts`：HTTP override / env 解析 / localStorage 优先级
   - `shared/lib/gateway-health.test.ts`：探针判定矩阵全分支 + 超时 + markHealthy/markUnreachable 联动
   - `shared/lib/sync-orchestrator.test.ts`（追加）：推送成功调用 markHealthy；网络失败调用 markUnreachable；401 不调用
   - `components/layout/sync-status-banner.test.tsx`：unreachable 分支渲染 + 重试按钮回调 + ok 时不渲染
-- [ ] E2E：`e2e/fix-gateway-url-mismatch.spec.ts` 覆盖行为 1~4
+- [x] E2E：`e2e/fix-gateway-url-mismatch.spec.ts` 覆盖行为 1~4
+
+### 2026-07-03 追加（场景 1.6 / 1.7，本次现场发现）— ✅ 已实现
+
+- [x] `components/layout/sync-status-banner.tsx`：banner 高度写入 `--sync-banner-height` CSS 变量（隐藏时 0）；safe-area 用 paddingTop 纳入盒模型（使 offsetHeight 含刘海高度，Phase3 审查修正）；三态统一该模型；单条 invariant
+- [x] 顶栏消费 `--sync-banner-height` 偏移：`app/page.tsx` 主顶栏（workspace-header）、`app/map/page.tsx` toolbar。注：`app/home/page.tsx` 是设计稿 mockup、`app/goals/page.tsx` 无 fixed/sticky 顶栏，均无需改（实施时核实）
+- [x] `shared/lib/api.ts` `request()`：失/愈钩子已挂（heal 泛化为「收到响应且 status<500」；heal 前先排除 WebView 拦截页 HTML-200——计失败而非自愈，Phase3 审查修正；AbortError 不计失败）
+- [x] `shared/lib/gateway-health.ts`：探针振荡防护——探针 unreachable 结果不覆盖探针启动后出现的更新 heal 信号（防止 /health 误配时「重试」按钮反复拉起假警报，Phase3 审查修正）
+- [x] 单元测试 18 个（api 11 + banner 5 + gateway-health 2），含 1.7↔2.4 正交回归、HTML-200 拦截页、振荡防护
+- [x] E2E 行为 5 / 行为 6 通过（2026-07-03 实测；行为 6 三段式复刻事故现场）
+
+### 遗留（不在 1.6/1.7 范围，待另行处理）
+
+- [ ] **E2E 行为 2 既有缺口**：`data-testid="capture-syncing-indicator"` 从未在生产代码实现——时间线缺少渲染 captureStore pending 条目为「同步中」占位卡片的逻辑（或 testid 与实际实现不符）。场景 1.3 声称与 fix-cold-resume-silent-loss 场景 3.2 对齐，需核实该实现的真实形态后修正测试或补实现。行为 3/4 在 serial 链中被行为 2 阻塞。
+- [ ] token refresh（`shared/lib/api/auth.refreshToken`）是绕过健康信号的第三个 fetch 出口，违反双出口不变量，待收敛
+- [ ] 并发请求下失败计数的语义是「在途未愈失败数」而非严格时间序「连续」，极端并发下可能产生 unreachable 瞬时闪烁；如成为实际问题再收紧
+- [ ] `README.md` endpoint 配置矩阵（原清单遗留）
 
 ## 回归保护
 

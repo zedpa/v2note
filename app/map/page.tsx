@@ -449,7 +449,11 @@ export default function MapPage() {
     <PCLayout>
       <div className="relative min-h-dvh bg-cream">
         {/* ── Top toolbar ── */}
-        <div className="sticky top-0 z-20 flex h-10 items-center gap-2 border-b border-brand-border bg-sand px-4">
+        {/* fix-gateway-url-mismatch 场景 1.6：消费 --sync-banner-height，顶栏 stick 在同步告警条幅下方 */}
+        <div
+          className="sticky z-20 flex h-10 items-center gap-2 border-b border-brand-border bg-sand px-4"
+          style={{ top: "var(--sync-banner-height, 0px)" }}
+        >
           {/* View switch */}
           <div className="flex items-center gap-1 rounded-lg bg-cream/60 p-0.5">
             <button

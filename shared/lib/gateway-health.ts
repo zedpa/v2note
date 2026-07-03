@@ -146,6 +146,26 @@ export async function probeGatewayHttp(opts: ProbeOptions): Promise<void> {
 async function runProbeOnce(opts: ProbeOptions): Promise<void> {
   const timeoutMs = opts.timeoutMs ?? 3000;
   const httpBase = opts.httpBase.replace(/\/+$/, "");
+  // 场景 1.7 振荡防护：记录探针起点。若探针进行期间出现了更新的 heal 信号
+  //（如某次数据请求成功调了 markGatewayHealthy），探针的 unreachable 结果
+  // 已过期，不得覆盖——否则 /health 误配 + 数据通道正常时，点「重试」会
+  // 反复拉起假警报。
+  const probeStartedAt = Date.now();
+
+  const setUnreachableUnlessFresherOk = (reason: string): void => {
+    if (
+      currentState.status === "ok" &&
+      currentState.checkedAt >= probeStartedAt
+    ) {
+      return;
+    }
+    setState({
+      status: "unreachable",
+      httpBase,
+      reason,
+      checkedAt: Date.now(),
+    });
+  };
   const fetchImpl =
     opts.fetchImpl ??
     ((...args: Parameters<typeof fetch>) =>
@@ -177,12 +197,7 @@ async function runProbeOnce(opts: ProbeOptions): Promise<void> {
         `[gateway-health] probe failed for ${httpBase}: ${reason}`,
         e,
       );
-      setState({
-        status: "unreachable",
-        httpBase,
-        reason,
-        checkedAt: Date.now(),
-      });
+      setUnreachableUnlessFresherOk(reason);
       return;
     }
 
@@ -202,12 +217,7 @@ async function runProbeOnce(opts: ProbeOptions): Promise<void> {
       const reason = "服务端未部署 /health";
       // eslint-disable-next-line no-console
       console.warn(`[gateway-health] ${httpBase}/health returned 404; ${reason}`);
-      setState({
-        status: "unreachable",
-        httpBase,
-        reason,
-        checkedAt: Date.now(),
-      });
+      setUnreachableUnlessFresherOk(reason);
       return;
     }
 
@@ -216,12 +226,7 @@ async function runProbeOnce(opts: ProbeOptions): Promise<void> {
       const reason = `服务端错误 ${status}`;
       // eslint-disable-next-line no-console
       console.warn(`[gateway-health] ${httpBase}/health returned ${status}`);
-      setState({
-        status: "unreachable",
-        httpBase,
-        reason,
-        checkedAt: Date.now(),
-      });
+      setUnreachableUnlessFresherOk(reason);
       return;
     }
 

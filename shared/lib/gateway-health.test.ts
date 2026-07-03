@@ -354,4 +354,53 @@ describe("gateway-health [regression: fix-gateway-url-mismatch]", () => {
       unsub();
     });
   });
+
+  describe("探针振荡防护（场景 1.7，Phase3 审查）", () => {
+    it("should_not_override_fresher_heal_when_probe_fails", async () => {
+      // /health 误配（探针必失败）+ 数据通道正常：探针进行期间
+      // 某次数据请求成功调了 markGatewayHealthy → 探针失败结果已过期，
+      // 不得覆盖为 unreachable（否则点「重试」反复拉起假警报）
+      const mod = await import("./gateway-health");
+      mod.__resetGatewayHealthForTest();
+
+      let rejectProbe: (e: Error) => void = () => {};
+      const fetchImpl = vi.fn().mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectProbe = reject;
+          }),
+      );
+
+      const probePromise = mod.probeGatewayHttp({
+        httpBase: "http://gw.test",
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+
+      // 探针在途期间，数据请求成功触发 heal
+      mod.markGatewayHealthy();
+
+      // 探针随后失败
+      rejectProbe(new Error("connection refused"));
+      await probePromise;
+
+      // 更新的 heal 信号胜出，状态保持 ok
+      expect(mod.getGatewayHealth().status).toBe("ok");
+    });
+
+    it("should_still_set_unreachable_when_no_heal_during_probe", async () => {
+      // 对照组：探针期间没有任何 heal → 失败正常落为 unreachable
+      const fetchImpl = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("connection refused"));
+      const mod = await import("./gateway-health");
+      mod.__resetGatewayHealthForTest();
+
+      await mod.probeGatewayHttp({
+        httpBase: "http://gw.test",
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+
+      expect(mod.getGatewayHealth().status).toBe("unreachable");
+    });
+  });
 });

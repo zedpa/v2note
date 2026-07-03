@@ -17,7 +17,13 @@
  *   - 状态恢复后条消失（无残影）
  */
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
 import { cn } from "@/lib/utils";
 import {
   getGatewayClient,
@@ -190,17 +196,56 @@ export function SyncStatusBanner() {
     };
   }, []);
 
-  // fix-gateway-url-mismatch：unreachable 是最高优先级
-  // 不会被 offline / ws-unavailable 抢占；用户必须先解决通道问题。
-  // 用户主动点击"重试"时探针进入 checking 状态——为避免 banner 闪烁，
-  // 在本地 retrying 期间继续显示 banner（按钮文案切到"检查中"）；
-  // 探针结束后根据真实 healthState 决定是否隐藏。
-  if (healthState.status === "unreachable" || retrying) {
+  // fix-gateway-url-mismatch 场景 1.6：单条 banner invariant + 高度变量模型。
+  // 三态（unreachable / offline / ws-unavailable）统一收敛到一个"当前可见
+  // banner"描述符，保证同一时刻至多渲染一条。unreachable 优先级最高
+  // （覆盖 offline / ws-unavailable），用户须先解决通道问题；retrying 期间
+  // 继续显示 unreachable banner（按钮文案切到"检查中"），避免探针 checking 闪烁。
+  const activeBanner: "unreachable" | "offline" | "ws-unavailable" | null =
+    healthState.status === "unreachable" || retrying
+      ? "unreachable"
+      : state === "offline"
+        ? "offline"
+        : state === "ws-unavailable"
+          ? "ws-unavailable"
+          : null;
+
+  // banner 的 DOM ref，用于测量实际高度写入 CSS 变量
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  // 场景 1.6：把 banner 实际高度写入根节点 --sync-banner-height（隐藏时归零）。
+  // 各 fixed/sticky 顶栏消费该变量做 top 偏移，使 banner 与顶栏各占独立空间、
+  // 互不遮挡。jsdom 无布局引擎（offsetHeight=0），遮挡视觉验收归 E2E。
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    if (activeBanner && bannerRef.current) {
+      root.style.setProperty(
+        "--sync-banner-height",
+        `${bannerRef.current.offsetHeight}px`,
+      );
+    } else {
+      root.style.setProperty("--sync-banner-height", "0px");
+    }
+    return () => {
+      // 卸载 / 状态切换时归零，避免残留偏移把顶栏永久顶下去
+      root.style.setProperty("--sync-banner-height", "0px");
+    };
+  }, [activeBanner]);
+
+  if (activeBanner === "unreachable") {
     return (
       <div
+        ref={bannerRef}
         role="alert"
         aria-live="assertive"
         data-testid="gateway-unreachable-banner"
+        // 场景 1.6：safe-area 用 paddingTop 纳入 banner 盒模型（而非 top 偏移），
+        // 使 offsetHeight 包含刘海高度 → --sync-banner-height 与实际占位一致，
+        // 顶栏消费该变量后在刘海设备上也不会被遮挡
+        style={{
+          paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.5rem)",
+        }}
         className={cn(
           "fixed top-0 left-0 right-0 z-50 px-4 py-2 text-xs",
           "bg-red-600/95 text-white shadow-md",
@@ -231,15 +276,20 @@ export function SyncStatusBanner() {
     );
   }
 
-  if (state === "hidden") return null;
+  if (activeBanner === null) return null;
 
-  const isOffline = state === "offline";
+  const isOffline = activeBanner === "offline";
   return (
     <div
+      ref={bannerRef}
       role="status"
       aria-live="polite"
       data-testid="sync-status-banner"
-      data-state={state}
+      data-state={activeBanner}
+      // 场景 1.6：与 unreachable 一致，safe-area 用 paddingTop 纳入盒模型
+      style={{
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.375rem)",
+      }}
       className={cn(
         "fixed top-0 left-0 right-0 z-50 px-4 py-1.5 text-xs text-center",
         "pointer-events-none select-none",

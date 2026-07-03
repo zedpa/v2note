@@ -564,3 +564,13 @@
 - **回归测试**：daily-loop.test.ts 新增 6 个测试，describe 标注 `regression: fix-briefing-device-fk`
 - **教训**：概念级清理（如"全面清除 deviceId"）必须 grep 全仓所有写路径逐表核对约束，不能只清理主链路；ON CONFLICT 与 partial unique index 的匹配是 upsert 高频陷阱（partial 谓词必须出现在 ON CONFLICT 子句中，或索引本身改为普通约束）。
 - **已提炼**：❌ 首次出现
+
+### [2026-07-03] [bug] 同步异常横幅遮挡顶栏 + 探针误报无自愈（fix-gateway-url-mismatch 场景 1.6/1.7）
+- **现象**：①「同步通道异常」横幅 fixed top-0 z-50 覆盖顶栏，异常期间「待办」tab/「AI 聊天」/侧边栏点击全部被拦截（Playwright 实测 pointer events intercepted）；②nginx /health 误配为静态文件期间，探针失败挂出横幅，但同时刻时间线/待办数据 HTTP 请求全部成功——横幅与真实通道状态矛盾且永不自愈（sync-orchestrator 联动只在有 pending capture 时触发）。
+- **根因**：①banner 与各页顶栏都是独立 fixed 定位，banner 不占文档流空间；②健康状态只有「启动探针 + 推送联动」两个信号源，大量成功的数据请求不参与判定。
+- **修复**：①CSS 变量方案——banner 高度（含 safe-area，用 paddingTop 纳入盒模型）写入 --sync-banner-height，workspace-header 与 map toolbar 消费偏移；三态单条 invariant；②api.ts request() 挂失/愈钩子：收到响应且 status<500 → markGatewayHealthy（heal 先于 !res.ok 抛错、且先排除 WebView 拦截页 HTML-200）；网络失败/5xx 连续 2 次 → markGatewayUnreachable；③gateway-health 探针振荡防护：探针 unreachable 结果不覆盖更新的 heal 信号。
+- **对抗审查发现**（Phase 3，均已修复）：heal 早于 HTML 拦截页守卫会把不可达网关误刷为健康（阻塞级）；--sync-banner-height 不含 safe-area 导致刘海屏 map toolbar 仍被遮挡；重试按钮在 /health 误配场景反复拉起假警报。
+- **回归测试**：单测 18 个（api 11 + banner 5 + gateway-health 2）+ E2E 行为 5/6，describe 标注 `regression: fix-gateway-url-mismatch`
+- **E2E 过程沉淀**：①registerAndLogin 必须注入 voicenote:gatewayHttpUrl/gatewayUrl 指向本地，否则 .env.local 指生产时路由拦截失效；②dismissOverlaysIfAny 需处理「今日简报」弹窗（关闭 × / 开始今天）；③断言不得依赖与 Given 冲突的网络数据（全断网下待办视图渲染错误态而非时段分组）；④触发失败请求用「搜索」（必发请求无缓存），切 tab 命中缓存不发请求。
+- **遗留**：E2E 行为 2 的 capture-syncing-indicator testid 从未实现（时间线同步中占位卡片缺失或 testid 不符），行为 3/4 被 serial 链阻塞——待另行处理。
+- **已提炼**：❌ 首次出现

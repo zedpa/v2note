@@ -58,8 +58,13 @@ export function WorkspaceHeader({
 
   return (
     <header
-      className="sticky top-0 z-40 flex flex-col bg-surface/80 backdrop-blur-[12px]"
-      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      className="sticky z-40 flex flex-col bg-surface/80 backdrop-blur-[12px]"
+      // fix-gateway-url-mismatch 场景 1.6：消费 --sync-banner-height，
+      // 让顶栏 stick 在同步告警条幅下方，各占独立空间、互不遮挡（无 banner 时回退 0px）
+      style={{
+        top: "var(--sync-banner-height, 0px)",
+        paddingTop: "env(safe-area-inset-top)",
+      }}
     >
       <div className="flex items-center justify-between px-4 h-[44px]">
         {/* 左侧: 头像按钮 */}

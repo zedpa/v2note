@@ -421,3 +421,124 @@ describe("SyncStatusBanner gateway unreachable [regression: fix-gateway-url-mism
     expect(banner?.textContent ?? "").not.toContain("服务端错误 500");
   });
 });
+
+// ────────────────────────────────────────────────────────────────────
+// fix-gateway-url-mismatch 场景 1.6：banner 与顶栏各占独立空间
+// 结构契约（jsdom 无布局引擎，遮挡验收归 E2E）：
+//   - banner 渲染时把实际高度写入根节点 --sync-banner-height，隐藏时归零
+//   - 同一时刻至多渲染一条 banner（单条 invariant）
+//   - 三态（unreachable / offline / ws-unavailable）统一走该高度变量模型
+// ────────────────────────────────────────────────────────────────────
+
+describe("SyncStatusBanner layout height variable [regression: fix-gateway-url-mismatch]", () => {
+  let offsetHeightSpy: ReturnType<typeof vi.spyOn> | null = null;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    mockClient.__reset();
+    mockClient._status = "open";
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => true,
+    });
+    const health = await import("@/shared/lib/gateway-health");
+    health.__resetGatewayHealthForTest();
+    // jsdom offsetHeight 默认 0；mock 为固定值以便区分"渲染"与"归零"
+    offsetHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(48);
+    document.documentElement.style.removeProperty("--sync-banner-height");
+  });
+
+  afterEach(() => {
+    offsetHeightSpy?.mockRestore();
+    offsetHeightSpy = null;
+    document.documentElement.style.removeProperty("--sync-banner-height");
+    vi.useRealTimers();
+  });
+
+  function bannerHeightVar(): string {
+    return document.documentElement.style.getPropertyValue(
+      "--sync-banner-height",
+    );
+  }
+
+  it("should_write_banner_height_to_css_variable_when_unreachable_visible", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(bannerHeightVar()).toBe("48px");
+  });
+
+  it("should_reset_css_variable_to_zero_when_no_banner_visible", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayHealthy(); // ok + ws open + online → 无 banner
+
+    render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(bannerHeightVar()).toBe("0px");
+  });
+
+  it("should_write_css_variable_for_offline_banner_too", async () => {
+    // 三态统一：offline banner 同样写入高度变量
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => false,
+    });
+
+    render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    expect(bannerHeightVar()).toBe("48px");
+  });
+
+  it("should_reset_css_variable_to_zero_on_unmount", async () => {
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    const { unmount } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(bannerHeightVar()).toBe("48px");
+
+    act(() => {
+      unmount();
+    });
+    expect(bannerHeightVar()).toBe("0px");
+  });
+
+  it("should_render_at_most_one_banner_when_multiple_conditions_true", async () => {
+    // 同时满足 unreachable + offline + ws 不 open：单条 invariant，只渲染最高优先级
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => false,
+    });
+    mockClient._status = "closed";
+    const health = await import("@/shared/lib/gateway-health");
+    health.markGatewayUnreachable("http://gw.test", "preset");
+
+    const { container, queryByTestId } = render(<SyncStatusBanner />);
+    act(() => {
+      vi.advanceTimersByTime(46_000);
+    });
+
+    const banners = container.querySelectorAll(
+      '[data-testid="gateway-unreachable-banner"],[data-testid="sync-status-banner"]',
+    );
+    expect(banners.length).toBe(1);
+    // 最高优先级是 unreachable
+    expect(queryByTestId("gateway-unreachable-banner")).not.toBeNull();
+    expect(queryByTestId("sync-status-banner")).toBeNull();
+  });
+});
