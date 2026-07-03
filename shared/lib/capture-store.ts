@@ -243,6 +243,19 @@ async function create(input: CaptureCreateInput): Promise<CaptureRecord> {
       }
     });
 
+    // fix-timeline-capture-placeholder：创建成功即派发信号（单一信号源）。
+    // 时间线占位卡片 hook / sync-bootstrap 的 triggerSync 监听器都依赖此事件；
+    // 收敛到 store 内部派发，避免每个捕获入口（FAB/悬浮气泡/E2E 注入）各自补发的多路径分裂。
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(
+          new CustomEvent("capture:created", { detail: { localId } }),
+        );
+      } catch {
+        // 事件派发失败不影响捕获本身
+      }
+    }
+
     return record;
   } finally {
     db.close();

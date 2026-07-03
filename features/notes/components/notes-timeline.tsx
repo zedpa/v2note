@@ -7,6 +7,8 @@ import { useVirtualList } from "@/shared/hooks/use-virtual-list";
 import { cn } from "@/lib/utils";
 import { useNotes } from "@/features/notes/hooks/use-notes";
 import { useNoteDetail } from "@/features/notes/hooks/use-note-detail";
+import { usePendingCaptures } from "@/features/notes/hooks/use-pending-captures";
+import { CapturePlaceholderCard } from "./capture-placeholder-card";
 import { useCachedImage } from "@/features/notes/hooks/use-cached-image";
 import { MiniAudioPlayer } from "./mini-audio-player";
 import { fabNotify } from "@/shared/lib/fab-notify";
@@ -60,6 +62,23 @@ function parseDayGroup(dateStr: string): { day: number; monthWeekday: string } {
 
 export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, onOpenOverlay, onRegisterRefresh, scrollContainerRef }: NotesTimelineProps) {
   const { notes, loading, deleteNotes, updateNote, refetch, refresh, autoRefreshPaused } = useNotes(notebook, wikiPageFilter);
+
+  // fix-timeline-capture-placeholder: 本地未同步的日记捕获 → 时间线顶部占位卡片。
+  // 本地条目无归属，不参与 wikiPageFilter/notebook 筛选，在任意筛选态下均显示。
+  const { pending: pendingCaptures, retry: retryCapture, remove: removeCapture } = usePendingCaptures();
+  const pendingRegion =
+    pendingCaptures.length > 0 ? (
+      <div data-testid="pending-captures" className="px-4 pt-3 space-y-3">
+        {pendingCaptures.map((c) => (
+          <CapturePlaceholderCard
+            key={c.localId}
+            capture={c}
+            onRetry={() => retryCapture(c.localId)}
+            onDelete={() => removeCapture(c.localId)}
+          />
+        ))}
+      </div>
+    ) : null;
 
   // 注册刷新函数供父组件调用（下拉刷新）
   // spec: fix-oss-image-traffic-storm.md 场景 4 —— 下拉重置轮询计数
@@ -209,6 +228,8 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
 
   if (loading) {
     return (
+      <>
+        {pendingRegion}
       <div className="px-4 space-y-6 pt-4">
         {[1, 2, 3].map((i) => (
           <div
@@ -223,10 +244,15 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
           </div>
         ))}
       </div>
+      </>
     );
   }
 
   if (groups.length === 0) {
+    // 无服务端日记但存在本地待同步条目 → 只渲染占位区，不显示空态插画
+    if (pendingRegion) {
+      return <>{pendingRegion}</>;
+    }
     return (
       <div className="flex flex-col items-center justify-center py-24 px-8">
         {/* Animated waveform illustration */}
@@ -258,6 +284,8 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
 
   return (
     <>
+      {/* fix-timeline-capture-placeholder: 占位区在虚拟列表容器之前的普通 DOM，不卷入虚拟化 */}
+      {pendingRegion}
       <div ref={virtualParentRef} className="px-4 pt-2 pb-28">
         {autoRefreshPaused && (
           <div

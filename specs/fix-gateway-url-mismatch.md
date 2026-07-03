@@ -323,7 +323,7 @@ type GatewayHealthState =
 
 ### 遗留（不在 1.6/1.7 范围，待另行处理）
 
-- [ ] **E2E 行为 2 既有缺口**：`data-testid="capture-syncing-indicator"` 从未在生产代码实现——时间线缺少渲染 captureStore pending 条目为「同步中」占位卡片的逻辑（或 testid 与实际实现不符）。场景 1.3 声称与 fix-cold-resume-silent-loss 场景 3.2 对齐，需核实该实现的真实形态后修正测试或补实现。行为 3/4 在 serial 链中被行为 2 阻塞。
+- [x] **E2E 行为 2 既有缺口** — ✅ 已由 `fix-timeline-capture-placeholder.md`（2026-07-03）修复：时间线新增占位卡片（`capture-syncing-indicator`）+ hook + `captureStore.create()` 内派发 `capture:created`。行为 1-6 全部转绿（场景 1.3 首次有了真实实现）。
 - [ ] token refresh（`shared/lib/api/auth.refreshToken`）是绕过健康信号的第三个 fetch 出口，违反双出口不变量，待收敛
 - [ ] 并发请求下失败计数的语义是「在途未愈失败数」而非严格时间序「连续」，极端并发下可能产生 unreachable 瞬时闪烁；如成为实际问题再收紧
 - [ ] `README.md` endpoint 配置矩阵（原清单遗留）

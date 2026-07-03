@@ -67,6 +67,17 @@ vi.mock("./mini-audio-player", () => ({
   MiniAudioPlayer: () => null,
 }));
 
+// fix-timeline-capture-placeholder: 默认无 pending，避免真实 IndexedDB 调用；
+// 需要时在测试内 mockReturnValue 覆盖。
+vi.mock("@/features/notes/hooks/use-pending-captures", () => ({
+  usePendingCaptures: vi.fn(() => ({
+    pending: [],
+    refresh: vi.fn(),
+    retry: vi.fn(),
+    remove: vi.fn(),
+  })),
+}));
+
 // useCachedImage — 回归测试需要返回 file_url 作为 src，模拟缓存命中
 vi.mock("@/features/notes/hooks/use-cached-image", () => ({
   useCachedImage: vi.fn((_recordId: string | null, fileUrl: string | null) => ({
@@ -248,5 +259,76 @@ describe("regression: fix-image-thumbnail", () => {
 
     expect(screen.getByTestId("image-thumbnail")).toBeTruthy();
     expect(screen.getByText("这是一张风景照片")).toBeTruthy();
+  });
+});
+
+describe("regression: fix-timeline-capture-placeholder — 时间线占位区", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function makeCapture(over: Record<string, unknown> = {}) {
+    return {
+      localId: "cap-1",
+      serverId: null,
+      kind: "diary",
+      text: "本地日记",
+      audioLocalId: null,
+      sourceContext: "fab",
+      forceCommand: false,
+      notebook: null,
+      createdAt: "2026-07-03T02:00:00.000Z",
+      userId: null,
+      syncStatus: "syncing",
+      lastError: null,
+      retryCount: 0,
+      syncingAt: null,
+      guestBatchId: null,
+      ...over,
+    };
+  }
+
+  async function setMockPending(pending: unknown[]) {
+    const mod = await import("@/features/notes/hooks/use-pending-captures");
+    vi.mocked(mod.usePendingCaptures).mockReturnValue({
+      pending: pending as never,
+      refresh: vi.fn(),
+      retry: vi.fn(),
+      remove: vi.fn(),
+    });
+  }
+
+  // 场景 1.1: 仅有本地 pending（无服务端日记）→ 占位卡片仍显示，不显示空态
+  it("should_render_placeholder_when_only_pending_and_no_notes", async () => {
+    await setMockNotes([]);
+    await setMockPending([makeCapture({ text: "断网时写的" })]);
+
+    render(<NotesTimeline />);
+
+    expect(screen.getByTestId("capture-syncing-indicator")).toBeTruthy();
+    expect(screen.getByText("断网时写的")).toBeTruthy();
+    // 不应显示空态引导
+    expect(screen.queryByText("开始你的第一条记录")).toBeNull();
+  });
+
+  // 场景 1.1: 有服务端日记时，占位卡片渲染在时间线顶部
+  it("should_render_placeholder_alongside_existing_notes", async () => {
+    await setMockNotes([makeNote({ id: "n1", short_summary: "已同步的日记" })]);
+    await setMockPending([makeCapture({ text: "刚捕获还没同步" })]);
+
+    render(<NotesTimeline />);
+
+    expect(screen.getByTestId("capture-syncing-indicator")).toBeTruthy();
+    expect(screen.getByText("刚捕获还没同步")).toBeTruthy();
+  });
+
+  // 边界: pending 为空 → 不渲染占位区
+  it("should_not_render_placeholder_when_no_pending", async () => {
+    await setMockNotes([makeNote({ id: "n1" })]);
+    await setMockPending([]);
+
+    render(<NotesTimeline />);
+
+    expect(screen.queryByTestId("capture-syncing-indicator")).toBeNull();
   });
 });

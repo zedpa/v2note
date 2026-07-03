@@ -574,3 +574,12 @@
 - **E2E 过程沉淀**：①registerAndLogin 必须注入 voicenote:gatewayHttpUrl/gatewayUrl 指向本地，否则 .env.local 指生产时路由拦截失效；②dismissOverlaysIfAny 需处理「今日简报」弹窗（关闭 × / 开始今天）；③断言不得依赖与 Given 冲突的网络数据（全断网下待办视图渲染错误态而非时段分组）；④触发失败请求用「搜索」（必发请求无缓存），切 tab 命中缓存不发请求。
 - **遗留**：E2E 行为 2 的 capture-syncing-indicator testid 从未实现（时间线同步中占位卡片缺失或 testid 不符），行为 3/4 被 serial 链阻塞——待另行处理。
 - **已提炼**：❌ 首次出现
+
+### [2026-07-03] [bug] 时间线缺少「同步中」占位卡片 — 离线捕获在 UI 完全不可见（fix-timeline-capture-placeholder）
+- **现象**：同步通道异常/离线时录音或写日记，内容落地 captureStore 本地队列但时间线什么都不显示，用户误以为丢失；E2E fix-gateway-url-mismatch 行为 2 长期红（capture-syncing-indicator 不存在），行为 3/4 被 serial 链阻塞。
+- **根因**：fix-cold-resume-silent-loss 只在聊天气泡实现了 syncStatus 指示，日记时间线的对应实现被遗漏（features/notes 零 captureStore 引用）。且 "capture:created" 事件没有任何生产路径派发（sync-bootstrap 的监听器一直是死代码），即使时间线接了 hook 也收不到信号。
+- **修复**：①use-pending-captures hook（挂载读取 + 事件刷新 + pending 期间 3s 轮询）；②capture-placeholder-card 复用共享 SyncStatusIndicator；③notes-timeline 三个分支（loading/空态/正常）统一插入占位区（普通 DOM，不卷入虚拟滚动）；④capture:created 收敛为 captureStore.create() 内部派发（单一信号源）。
+- **对抗审查发现并修复**：账号隔离缺失——多账号同设备下会短暂展示上一账号的未同步日记正文（机密性回归），refresh 增加 userId===null || userId===当前用户 过滤。
+- **回归测试**：19 个单测（hook 10 + 卡片 6 + 时间线 3）+ E2E 行为 2 转绿（行为 1-6 全绿），describe 标注 `regression: fix-timeline-capture-placeholder`
+- **教训**：①「共享组件只接了一个消费方」是实现遗漏的高发形态——spec 声称"与 XX 对齐"时必须核实每个消费面都接了；②事件契约（如 capture:created）应由数据源头（store）派发而非各调用方自行补发，否则新路径必漏；③E2E 长期红但被 serial 链掩盖（行为 3-6 did not run 不显眼），CI 应把 did not run 当失败对待。
+- **已提炼**：❌ 首次出现
