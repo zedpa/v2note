@@ -481,7 +481,7 @@ export class ProactiveEngine {
         const briefingKey = `morning:${nudgeKey}`;
         if (!this.dailyPushSent.has(briefingKey)) {
           try {
-            const cached = await dailyBriefingRepo.findByDeviceAndDate(device.userId, today, "morning");
+            const cached = await dailyBriefingRepo.findByUserAndDate(device.userId, today, "morning");
             if (!cached) {
               const briefingText = "新的一天开始了，查看今日简报";
               this.sendMessage(device, {

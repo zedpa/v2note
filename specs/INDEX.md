@@ -61,6 +61,7 @@
 | todo-ui-redesign-spec | Todo UI 重构 — 设计规范 | todo | todo-ui-redesign-spec.md |
 | todo-ui-redesign-scenarios | Todo UI 重构 — 场景与实施 | todo | todo-ui-redesign-scenarios.md |
 | 089 | 移动端行动面板 | ui | mobile-action-panel.md |
+| fix-briefing-device-fk | Fix: 简报缓存 FK 违规 — device_id 残留清理 | report | fix-briefing-device-fk.md |
 | fix-device-id-cleanup | Fix: deviceId 残留清理 — 路由层全面切 userId | infra | fix-device-id-cleanup.md |
 | fix-todo-anytime-time | Fix: 随时时段创建待办被自动赋予时间 | todo | fix-todo-anytime-time.md |
 | fix-evening-report-quality | Fix: 晚间总结路径统一+明日预览数据错误 | report | fix-evening-report-quality.md |

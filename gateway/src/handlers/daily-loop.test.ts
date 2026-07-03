@@ -105,7 +105,6 @@ vi.mock("../db/repositories/index.js", () => ({
 }));
 vi.mock("../db/repositories/daily-briefing.js", () => ({
   findByUserAndDate: vi.fn().mockResolvedValue(null),
-  findByDeviceAndDate: vi.fn().mockResolvedValue(null),
   upsert: vi.fn().mockResolvedValue({}),
 }));
 vi.mock("../soul/manager.js", () => ({
@@ -142,7 +141,6 @@ import { loadWarmContext } from "../context/loader.js";
 import { buildSystemPrompt } from "../skills/prompt-builder.js";
 
 const mockedChatCompletion = vi.mocked(chatCompletion);
-const mockedFindByDeviceAndDate = vi.mocked(briefingRepo.findByDeviceAndDate);
 const mockedFindByUserAndDate = vi.mocked(briefingRepo.findByUserAndDate);
 const mockedUpsert = vi.mocked(briefingRepo.upsert);
 const mockedLoadWarmContext = vi.mocked(loadWarmContext);
@@ -819,7 +817,6 @@ describe("regression: fix-morning-briefing — Bug 1: UTC 时区错位", () => {
         "2026-04-08",
         "morning",
         expect.any(Object),
-        "user-1",
       );
     } finally {
       process.env.TZ = origTZ;
@@ -876,7 +873,6 @@ describe("regression: fix-morning-briefing — Bug 1: UTC 时区错位", () => {
         "2026-04-08",
         "evening",
         expect.any(Object),
-        "user-1",
       );
     } finally {
       process.env.TZ = origTZ;
@@ -900,7 +896,6 @@ describe("regression: fix-morning-briefing — Bug 1: UTC 时区错位", () => {
         "2026-04-08",
         "morning",
         expect.any(Object),
-        "user-1",
       );
     } finally {
       process.env.TZ = origTZ;
@@ -1489,5 +1484,203 @@ describe("边界条件: AI 失败时的 fallback", () => {
     expect(result).not.toBeNull();
     expect(result!.insight).toBe("");
     expect(result!.affirmation).toBe("");
+  });
+});
+
+// ── regression: fix-briefing-device-fk — 简报缓存收敛为 user_id 单路径 ──
+
+describe("regression: fix-briefing-device-fk — 场景 1.1: 登录用户简报缓存命中", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-08T00:00:00Z"));
+    process.env.TZ = "Asia/Shanghai";
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("should_return_cached_content_without_calling_ai_when_morning_briefing_cached", async () => {
+    const cachedContent = {
+      greeting: "早上好，缓存版",
+      today_focus: ["缓存任务"],
+      carry_over: [],
+      goal_pulse: [],
+      stats: { yesterday_done: 1, yesterday_total: 2 },
+    };
+    mockedFindByUserAndDate.mockResolvedValue({
+      id: "b1",
+      user_id: "user-1",
+      briefing_date: "2026-04-08",
+      briefing_type: "morning",
+      content: cachedContent,
+      generated_at: "2026-04-08T00:00:00Z",
+    } as any);
+
+    const result = await generateMorningBriefing("device-1", "user-1");
+
+    // 缓存命中：按 user_id 查询，返回缓存内容，不重新走 AI
+    expect(mockedFindByUserAndDate).toHaveBeenCalledWith("user-1", "2026-04-08", "morning");
+    expect(result).toEqual(cachedContent);
+    expect(mockedChatCompletion).not.toHaveBeenCalled();
+    // 命中缓存不应再写缓存
+    expect(mockedUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("regression: fix-briefing-device-fk — 场景 1.2: 缓存写入不再报 FK 错误", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // clearAllMocks 不重置 implementation，显式恢复"无缓存"默认，避免场景 1.1 的缓存实现串味
+    mockedFindByUserAndDate.mockResolvedValue(null);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-08T00:00:00Z"));
+    process.env.TZ = "Asia/Shanghai";
+    mockedChatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        greeting: "早上好",
+        today_focus: [],
+        carry_over: [],
+        goal_pulse: [],
+        stats: { yesterday_done: 0, yesterday_total: 0 },
+      }),
+      usage: { input: 100, output: 50 },
+    } as any);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("should_upsert_by_user_id_only_without_device_id_arg_for_morning", async () => {
+    await generateMorningBriefing("device-1", "user-1");
+
+    // upsert 签名收敛为 (userId, date, type, content) —— 第一个参数是 userId，
+    // 不再把 userId 塞进旧的 device_id 参数，也不再有第 5 个 userId 参数
+    expect(mockedUpsert).toHaveBeenCalledWith(
+      "user-1",
+      "2026-04-08",
+      "morning",
+      expect.any(Object),
+    );
+    const call = mockedUpsert.mock.calls[0];
+    expect(call).toHaveLength(4);
+    expect(call[0]).toBe("user-1"); // 归属 user_id，非 deviceId
+  });
+
+  it("should_upsert_by_user_id_only_without_device_id_arg_for_evening", async () => {
+    vi.setSystemTime(new Date("2026-04-08T12:00:00Z"));
+    vi.mocked(todoRepo.findCompletedByUserInRange).mockResolvedValue([
+      { id: "d1", text: "完成A", done: true, completed_at: new Date("2026-04-08T02:00:00Z"), created_at: "2026-04-08T00:00:00Z" },
+    ] as any);
+    mockedChatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        headline: "还行的一天",
+        accomplishments: ["完成A"],
+        insight: "",
+        affirmation: "",
+        tomorrow_preview: [],
+        stats: { done: 1, new_records: 0 },
+      }),
+      usage: { input: 100, output: 50 },
+    } as any);
+
+    await generateEveningSummary("device-1", "user-1");
+
+    expect(mockedUpsert).toHaveBeenCalledWith(
+      "user-1",
+      "2026-04-08",
+      "evening",
+      expect.any(Object),
+    );
+    const call = mockedUpsert.mock.calls[0];
+    expect(call).toHaveLength(4);
+    expect(call[0]).toBe("user-1");
+  });
+
+  it("should_call_upsert_again_on_force_refresh_same_day_for_update_path", async () => {
+    // 同一用户同一天重复生成（forceRefresh 跳过缓存读取）→ 再次走 upsert（DB 侧 ON CONFLICT 更新）
+    await generateMorningBriefing("device-1", "user-1", true);
+    await generateMorningBriefing("device-1", "user-1", true);
+
+    expect(mockedUpsert).toHaveBeenCalledTimes(2);
+    for (const call of mockedUpsert.mock.calls) {
+      expect(call[0]).toBe("user-1");
+      expect(call[1]).toBe("2026-04-08");
+      expect(call[2]).toBe("morning");
+    }
+  });
+});
+
+describe("regression: fix-briefing-device-fk — 场景 2.1: 缺失用户身份跳过缓存", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedFindByUserAndDate.mockResolvedValue(null);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-08T00:00:00Z"));
+    process.env.TZ = "Asia/Shanghai";
+    mockedChatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        greeting: "早上好",
+        today_focus: [],
+        carry_over: [],
+        goal_pulse: [],
+        stats: { yesterday_done: 0, yesterday_total: 0 },
+      }),
+      usage: { input: 100, output: 50 },
+    } as any);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("should_skip_cache_and_warn_when_no_userId_for_morning", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await generateMorningBriefing("device-1"); // 无 userId
+
+    // 简报内容正常返回
+    expect(result).not.toBeNull();
+    // 不产生任何缓存写入（不伪造归属）
+    expect(mockedUpsert).not.toHaveBeenCalled();
+    // 无 userId 时不查缓存
+    expect(mockedFindByUserAndDate).not.toHaveBeenCalled();
+    // 记录告警
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Skip caching morning briefing: no userId"),
+    );
+
+    warnSpy.mockRestore();
+  });
+
+  it("should_skip_cache_and_warn_when_no_userId_for_evening", async () => {
+    vi.setSystemTime(new Date("2026-04-08T12:00:00Z"));
+    vi.mocked(todoRepo.findCompletedByUserInRange).mockResolvedValue([
+      { id: "d1", text: "完成A", done: true, completed_at: new Date("2026-04-08T02:00:00Z"), created_at: "2026-04-08T00:00:00Z" },
+    ] as any);
+    mockedChatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        headline: "还行",
+        accomplishments: ["完成A"],
+        insight: "",
+        affirmation: "",
+        tomorrow_preview: [],
+        stats: { done: 1, new_records: 0 },
+      }),
+      usage: { input: 100, output: 50 },
+    } as any);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await generateEveningSummary("device-1"); // 无 userId
+
+    expect(result).not.toBeNull();
+    expect(mockedUpsert).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Skip caching evening briefing: no userId"),
+    );
+
+    warnSpy.mockRestore();
   });
 });

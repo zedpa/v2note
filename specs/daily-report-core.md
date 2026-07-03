@@ -485,12 +485,19 @@ ORDER BY t.priority DESC LIMIT 5;
 
 ### daily_briefing 表扩展
 
+> ⚠️ 2026-07-03 更新（fix-briefing-device-fk）：daily_briefing 已收敛为纯 user_id 单路径。
+> 迁移 076 删除了 device_id 列/外键/唯一约束，user_id 升为 NOT NULL，
+> 唯一维度为 UNIQUE(user_id, briefing_date, briefing_type)。
+> repo `upsert(userId, date, type, content)` 不再接收 deviceId；
+> userId 缺失时跳过缓存写入（告警降级，不伪造归属）。
+> 下方 SQL 中 device_id 相关描述仅作历史参考。
+
 ```sql
 -- 当前已有：type 'morning' | 'evening'
 -- 需要支持：'weekly' | 'monthly' | 'cognitive_report'
--- 当前 UNIQUE(device_id, briefing_date, briefing_type) 已支持
+-- （历史）UNIQUE(device_id, briefing_date, briefing_type) — 已在迁移 076 移除
 
--- 需新增 user_id 列（如果还没有）
+-- user_id 列（迁移 038 添加，迁移 076 升为 NOT NULL 唯一维度）
 ALTER TABLE daily_briefing ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES app_user(id);
 CREATE INDEX IF NOT EXISTS idx_daily_briefing_user_date 
   ON daily_briefing(user_id, briefing_date DESC);

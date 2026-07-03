@@ -67,6 +67,28 @@ export async function isBriefingDisabled(
   }
 }
 
+/**
+ * 写入简报缓存 —— 一律按 user_id 归属。
+ * 若 userId 缺失（理论不可达，应用已强制登录）：跳过缓存并告警，
+ * 不抛错、不伪造归属（历史 bug：把 userId 塞进 device_id 列触发 FK 违规）。
+ */
+async function cacheBriefing(
+  userId: string | undefined,
+  date: string,
+  type: "morning" | "evening",
+  content: unknown,
+): Promise<void> {
+  if (!userId) {
+    console.warn(`[daily-loop] Skip caching ${type} briefing: no userId`);
+    return;
+  }
+  try {
+    await briefingRepo.upsert(userId, date, type, content);
+  } catch (cacheErr: any) {
+    console.warn(`[daily-loop] Failed to cache briefing: ${cacheErr.message}`);
+  }
+}
+
 // ── Morning Briefing ──
 
 export async function generateMorningBriefing(
@@ -84,13 +106,12 @@ export async function generateMorningBriefing(
   const today = fmt(now);
   const yesterday = fmt(dfAddDays(now, -1));
 
-  // 当日持久缓存（仅 forceRefresh 时跳过）
-  if (!forceRefresh) {
+  // 当日持久缓存（仅 forceRefresh 时跳过；无 userId 时无缓存可查）
+  if (!forceRefresh && userId) {
     try {
-      const uid = userId ?? deviceId;
-      const cached = await briefingRepo.findByUserAndDate(uid, today, "morning");
+      const cached = await briefingRepo.findByUserAndDate(userId, today, "morning");
       if (cached) {
-        console.log(`[daily-loop] Using cached morning briefing for ${uid}`);
+        console.log(`[daily-loop] Using cached morning briefing for ${userId}`);
         return cached.content as BriefingResult;
       }
     } catch (err: any) {
@@ -235,11 +256,7 @@ ${goalPulseText}`,
     if (!parsed.goal_pulse) parsed.goal_pulse = [];
 
     // Cache
-    try {
-      await briefingRepo.upsert(uid, today, "morning", parsed, userId);
-    } catch (cacheErr: any) {
-      console.warn(`[daily-loop] Failed to cache briefing: ${cacheErr.message}`);
-    }
+    await cacheBriefing(userId, today, "morning", parsed);
     console.log(`[daily-loop] Morning briefing generated for ${uid}`);
     return parsed;
   } catch (err: any) {
@@ -253,7 +270,7 @@ ${goalPulseText}`,
       stats: { yesterday_done: yesterdayStats.done, yesterday_total: yesterdayStats.total },
     };
 
-    try { await briefingRepo.upsert(uid, today, "morning", fallback, userId); } catch { /* ignore */ }
+    await cacheBriefing(userId, today, "morning", fallback);
     return fallback;
   }
 }
@@ -276,12 +293,12 @@ export async function generateEveningSummary(
   const now = tzNow();
   const today = fmt(now);
 
-  // 当日持久缓存（仅 forceRefresh 时跳过）
-  if (!forceRefresh) {
+  // 当日持久缓存（仅 forceRefresh 时跳过；无 userId 时无缓存可查）
+  if (!forceRefresh && userId) {
     try {
-      const cached = await briefingRepo.findByUserAndDate(uid, today, "evening");
+      const cached = await briefingRepo.findByUserAndDate(userId, today, "evening");
       if (cached) {
-        console.log(`[daily-loop] Using cached evening summary for ${uid}`);
+        console.log(`[daily-loop] Using cached evening summary for ${userId}`);
         return cached.content as SummaryResult;
       }
     } catch (err: any) {
@@ -334,7 +351,7 @@ export async function generateEveningSummary(
       tomorrow_preview: [],
       stats: { done: 0, new_records: newRecordCount },
     };
-    try { await briefingRepo.upsert(uid, today, "evening", empty, userId); } catch { /* ignore */ }
+    await cacheBriefing(userId, today, "evening", empty);
     console.log(`[daily-loop] No content today, skip evening summary for ${uid}`);
     return empty;
   }
@@ -428,7 +445,7 @@ export async function generateEveningSummary(
     if (!parsed.tomorrow_preview) parsed.tomorrow_preview = [];
 
     // Cache
-    try { await briefingRepo.upsert(uid, today, "evening", parsed, userId); } catch { /* ignore */ }
+    await cacheBriefing(userId, today, "evening", parsed);
 
     // 异步生成聊天日记（不阻塞 evening summary 返回）
     if (userId) {
@@ -451,7 +468,7 @@ export async function generateEveningSummary(
       stats: { done: todayDone.length, new_records: newRecordCount },
     };
 
-    try { await briefingRepo.upsert(uid, today, "evening", fallback, userId); } catch { /* ignore */ }
+    await cacheBriefing(userId, today, "evening", fallback);
     return fallback;
   }
 }

@@ -556,3 +556,11 @@
 - **回归测试**：现有 `features/notes/components/notes-timeline-virtual.test.tsx` 21 个测试全绿（验证 scrollContainerRef 注入不破坏既有虚拟滚动行为）
 - **已提炼**：❌ 首次出现
 
+
+### [2026-07-03] [bug] 简报缓存 FK 违规 — daily_briefing 残留 device_id 双路径（fix-briefing-device-fk）
+- **现象**：生产 pm2 error 日志反复出现 `[daily-loop] Failed to cache briefing: ... violates foreign key constraint "daily_briefing_device_id_fkey"`。简报表面正常（实时生成兜底），但缓存从未命中，每次打开都重新 AI 生成。
+- **根因**：fix-remove-device-id / fix-device-id-cleanup（均标 completed）清理 deviceId 时漏掉简报链路：daily-loop.ts `const uid = userId ?? deviceId` 把 userId 塞进 device_id 列（FK 指向 device 表 → 违规）；repo 保留双路径；proactive/engine.ts 拿 userId 查 device_id 列永远 miss。
+- **修复**：迁移 076 删 device_id 列/FK/唯一约束 + user_id NOT NULL + partial index 重建为普通唯一约束；repo 收敛纯 user_id 单路径；daily-loop 加 cacheBriefing helper（无 userId 跳过缓存并告警）；engine 改 findByUserAndDate。生产迁移前存档：172 行中 92 行 user_id IS NULL（历史游客缓存）被清理。
+- **回归测试**：daily-loop.test.ts 新增 6 个测试，describe 标注 `regression: fix-briefing-device-fk`
+- **教训**：概念级清理（如"全面清除 deviceId"）必须 grep 全仓所有写路径逐表核对约束，不能只清理主链路；ON CONFLICT 与 partial unique index 的匹配是 upsert 高频陷阱（partial 谓词必须出现在 ON CONFLICT 子句中，或索引本身改为普通约束）。
+- **已提炼**：❌ 首次出现
