@@ -59,8 +59,9 @@ vi.mock("@/shared/lib/api", () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
-vi.mock("@/shared/lib/api/cognitive", () => ({
-  fetchCognitiveStats: vi.fn(() => Promise.resolve({ top_clusters: [] })),
+// 「路路发现」洞察卡片改用 fetchTopics（fix-cluster-frontend-removal）
+vi.mock("@/shared/lib/api/topics", () => ({
+  fetchTopics: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("./mini-audio-player", () => ({

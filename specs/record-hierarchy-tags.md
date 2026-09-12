@@ -269,6 +269,7 @@ Then  hierarchy_tags = []
 4. **并发安全**: refreshHierarchyTags 是幂等的，重复调用不会产生副作用
 5. **标签去重**: 同名标签只保留一个（按 level 取最高）
 6. **cluster 名称变更**: 用户编辑 cluster 名称后，需要刷新相关 record 的标签
+7. **前端渲染契约**: 后端 `GET /api/v1/records` 返回的 tags 为 `{ id, name }` 对象数组而非字符串数组，前端渲染必须取 `.name` 且 key 用 `id`，直接渲染对象会导致整页 React 崩溃（回写自 fix-timeline-tags-crash）
 
 ## 不改动
 

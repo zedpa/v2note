@@ -108,12 +108,6 @@ export async function getMyWorld(): Promise<{ nodes: MyWorldNode[] }> {
   return api.get("/api/v1/sidebar/my-world");
 }
 
-// ── 聚类管理 ──────────────────────────────────────────────────
-
-export async function updateCluster(id: string, fields: { name: string }): Promise<void> {
-  await api.patch(`/api/v1/cognitive/clusters/${id}`, fields);
-}
-
-export async function dissolveCluster(id: string): Promise<void> {
-  await api.delete(`/api/v1/cognitive/clusters/${id}`);
-}
+// 注意：updateCluster/dissolveCluster 已删除（fix-cluster-frontend-removal）。
+// 旧 Cluster 模型已废弃，且这两个函数为死代码（无消费者）。主题由 AI 编译为 Wiki Page 自然涌现，
+// 不再支持手动重命名/解散主题。

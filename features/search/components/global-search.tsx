@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Overlay } from "@/components/layout/overlay";
 import { searchRecords } from "@/shared/lib/api/records";
-import { fetchClusters, type ClusterSummary } from "@/shared/lib/api/cognitive";
+import { fetchTopics, type TopicItem } from "@/shared/lib/api/topics";
 import { listGoals } from "@/shared/lib/api/goals";
 import { COMMANDS, type Command as CmdType } from "@/features/writing/components/command-palette";
 import type { Goal } from "@/shared/lib/types";
@@ -40,7 +40,7 @@ interface GlobalSearchProps {
 export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
   const [query, setQuery] = useState("");
   const [records, setRecords] = useState<ResultItem[]>([]);
-  const [topics, setTopics] = useState<ClusterSummary[]>([]);
+  const [topics, setTopics] = useState<TopicItem[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -58,7 +58,7 @@ export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
     }
     setTimeout(() => inputRef.current?.focus(), 100);
 
-    fetchClusters()
+    fetchTopics()
       .then(setTopics)
       .catch(() => setTopics([]));
     listGoals()
@@ -100,12 +100,12 @@ export function GlobalSearch({ isOpen, onClose }: GlobalSearchProps) {
     if (!query.trim()) return [];
     const q = query.toLowerCase();
     return topics
-      .filter((t) => t.name.toLowerCase().includes(q))
+      .filter((t) => t.title.toLowerCase().includes(q))
       .map((t) => ({
-        id: t.id,
+        id: t.wikiPageId,
         icon: <Hash className="w-4 h-4" />,
-        title: t.name,
-        summary: `${t.memberCount} 条记录`,
+        title: t.title,
+        summary: `${t.recordCount} 条记录`,
       }));
   }, [query, topics]);
 

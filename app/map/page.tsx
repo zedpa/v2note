@@ -1,12 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import {
-  fetchClusters,
-  fetchClusterDetail,
-  type ClusterSummary,
-  type ClusterDetail,
-} from "@/shared/lib/api/cognitive";
+import { useRouter } from "next/navigation";
+import { fetchTopics, type TopicItem } from "@/shared/lib/api/topics";
 import { PCLayout } from "@/components/layout/pc-layout";
 import { KnowledgeContourMap } from "@/features/workspace/components/knowledge-contour-map";
 
@@ -14,18 +10,18 @@ type ViewMode = "network" | "mindmap" | "contour";
 
 /* ── Layout helpers ── */
 function computeRadialPositions(
-  clusters: ClusterSummary[],
+  topics: TopicItem[],
   centerX: number,
   centerY: number,
 ) {
   const positions: Record<string, { x: number; y: number }> = {};
-  const count = clusters.length;
+  const count = topics.length;
   if (count === 0) return positions;
 
   const radius = Math.max(220, count * 28);
   for (let i = 0; i < count; i++) {
     const angle = (2 * Math.PI * i) / count - Math.PI / 2;
-    positions[clusters[i].id] = {
+    positions[topics[i].wikiPageId] = {
       x: centerX + radius * Math.cos(angle),
       y: centerY + radius * Math.sin(angle),
     };
@@ -35,20 +31,17 @@ function computeRadialPositions(
 
 /* ── SVG connection lines ── */
 function ConnectionLines({
-  clusters,
+  topics,
   positions,
   selectedId,
-  detail,
 }: {
-  clusters: ClusterSummary[];
+  topics: TopicItem[];
   positions: Record<string, { x: number; y: number }>;
   selectedId: string | null;
-  detail: ClusterDetail | null;
 }) {
   const centerX = 600;
   const centerY = 450;
 
-  // Build edges: center→each node, plus pattern-based connections
   const edges: Array<{
     from: { x: number; y: number };
     to: { x: number; y: number };
@@ -57,31 +50,15 @@ function ConnectionLines({
   }> = [];
 
   // Radial edges from center to each node
-  for (const c of clusters) {
-    const pos = positions[c.id];
+  for (const t of topics) {
+    const pos = positions[t.wikiPageId];
     if (!pos) continue;
     edges.push({
       from: { x: centerX, y: centerY },
       to: pos,
-      highlight: selectedId === c.id,
-      strong: c.recentlyActive,
+      highlight: selectedId === t.wikiPageId,
+      strong: t.hasActiveGoal,
     });
-  }
-
-  // Pattern-based edges (from selected node's detail)
-  if (detail && selectedId && positions[selectedId]) {
-    const fromPos = positions[selectedId];
-    for (const p of detail.patterns) {
-      const toPos = positions[p.id];
-      if (toPos) {
-        edges.push({
-          from: fromPos,
-          to: toPos,
-          highlight: true,
-          strong: p.confidence > 0.5,
-        });
-      }
-    }
   }
 
   return (
@@ -94,7 +71,6 @@ function ConnectionLines({
       {edges.map((edge, i) => {
         const mx = (edge.from.x + edge.to.x) / 2;
         const my = (edge.from.y + edge.to.y) / 2;
-        // Offset control point for curve
         const dx = edge.to.x - edge.from.x;
         const dy = edge.to.y - edge.from.y;
         const cx = mx - dy * 0.15;
@@ -115,74 +91,36 @@ function ConnectionLines({
   );
 }
 
-/* ── Semantic-zoom expanded node overlay ── */
-function ExpandedNode({
-  detail,
-  onClose,
-}: {
-  detail: ClusterDetail;
-  onClose: () => void;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-bark/20 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <div
-        className="max-h-[70vh] w-[560px] overflow-y-auto rounded-xl border-2 border-deer bg-white p-5 shadow-sm"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-base font-bold text-bark">{detail.name}</h3>
-          <button
-            onClick={onClose}
-            className="text-xs text-bark/40 hover:text-bark"
-          >
-            ✕ 收起
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {detail.members.map((m) => (
-            <div
-              key={m.id}
-              className="rounded-lg border border-brand-border bg-cream p-2 text-xs text-bark"
-            >
-              {m.nucleus}
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* ── Mind Map tree (card-style with SVG lines) ── */
 function MindMapView({
-  clusters,
+  topics,
   onSelect,
-  onDoubleClick,
+  onOpen,
   selectedId,
 }: {
-  clusters: ClusterSummary[];
+  topics: TopicItem[];
   onSelect: (id: string) => void;
-  onDoubleClick: (id: string) => void;
+  onOpen: (id: string) => void;
   selectedId: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  /* group by first character as pseudo-category */
+
+  /* 决策C：按知识页层级（level/parentId）分组，而非旧的聚类名首字 */
   const groups = useMemo(() => {
-    const g: Record<string, ClusterSummary[]> = {};
-    for (const c of clusters) {
-      const key = c.name.charAt(0) || "其他";
+    const byId = new Map(topics.map((t) => [t.wikiPageId, t]));
+    const g: Record<string, TopicItem[]> = {};
+    for (const t of topics) {
+      // 顶层（level 0 或无 parent）自成一组；子节点归到父标题下
+      const parent = t.parentId ? byId.get(t.parentId) : null;
+      const key = parent ? parent.title : (t.level === 0 ? t.title : "其他");
       if (!g[key]) g[key] = [];
-      g[key].push(c);
+      g[key].push(t);
     }
     return g;
-  }, [clusters]);
+  }, [topics]);
 
   const groupEntries = Object.entries(groups);
 
-  // Layout constants
   const rootX = 120;
   const rootY = 60;
   const groupStartX = 280;
@@ -190,20 +128,19 @@ function MindMapView({
   const groupGap = 100;
   const itemGap = 50;
 
-  // Compute positions for SVG lines
   const groupPositions: Array<{ x: number; y: number }> = [];
-  const itemPositions: Array<Array<{ x: number; y: number; clusterId: string }>> = [];
+  const itemPositions: Array<Array<{ x: number; y: number; pageId: string }>> = [];
   let currentY = rootY;
 
   for (const [, items] of groupEntries) {
     const groupY = currentY + (items.length * itemGap) / 2;
     groupPositions.push({ x: groupStartX, y: groupY });
-    const thisItems: Array<{ x: number; y: number; clusterId: string }> = [];
+    const thisItems: Array<{ x: number; y: number; pageId: string }> = [];
     for (let j = 0; j < items.length; j++) {
       thisItems.push({
         x: itemStartX,
         y: currentY + j * itemGap,
-        clusterId: items[j].id,
+        pageId: items[j].wikiPageId,
       });
     }
     itemPositions.push(thisItems);
@@ -246,7 +183,7 @@ function MindMapView({
         {/* Group → item lines */}
         {groupPositions.map((gp, i) =>
           itemPositions[i].map((ip, j) => {
-            const isSelected = selectedId === ip.clusterId;
+            const isSelected = selectedId === ip.pageId;
             return (
               <path
                 key={`gi-${i}-${j}`}
@@ -285,26 +222,26 @@ function MindMapView({
 
       {/* Leaf nodes */}
       {groupEntries.map(([, items], i) =>
-        items.map((c, j) => {
+        items.map((t, j) => {
           const pos = itemPositions[i][j];
-          const isSelected = selectedId === c.id;
+          const isSelected = selectedId === t.wikiPageId;
           return (
             <div
-              key={c.id}
-              onClick={() => onSelect(c.id)}
-              onDoubleClick={() => onDoubleClick(c.id)}
+              key={t.wikiPageId}
+              onClick={() => onSelect(t.wikiPageId)}
+              onDoubleClick={() => onOpen(t.wikiPageId)}
               className={`absolute flex cursor-pointer items-center gap-2 rounded-xl border bg-white px-3 py-1.5 text-xs transition-all ${
                 isSelected
                   ? "border-deer font-medium text-bark shadow-md"
-                  : c.recentlyActive
+                  : t.hasActiveGoal
                     ? "border-brand-border text-bark shadow-sm hover:border-deer"
                     : "border-brand-border/60 text-bark/60 hover:text-bark"
               }`}
               style={{ left: pos.x, top: pos.y }}
             >
-              <span>{c.name}</span>
+              <span>{t.title}</span>
               <span className="rounded-full bg-sand px-1.5 py-0.5 text-[10px] text-[#9B8E82]">
-                {c.memberCount}
+                {t.recordCount}
               </span>
             </div>
           );
@@ -351,81 +288,49 @@ function CanvasControls({
 
 /* ── Main Page ── */
 export default function MapPage() {
-  const [clusters, setClusters] = useState<ClusterSummary[]>([]);
+  const router = useRouter();
+  // fix-cluster-frontend-removal：地图节点改用知识页（topic）数据，弃用 cluster
+  const [topics, setTopics] = useState<TopicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<ClusterDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("network");
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  /* semantic zoom */
-  const [expandedDetail, setExpandedDetail] = useState<ClusterDetail | null>(
-    null,
-  );
-
-  /* drag-to-bond */
-  const dragSource = useRef<string | null>(null);
-
   useEffect(() => {
-    fetchClusters()
-      .then(setClusters)
-      .catch(() => setClusters([]))
+    fetchTopics()
+      .then(setTopics)
+      .catch(() => setTopics([]))
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => {
-    if (!selectedId) {
-      setDetail(null);
-      return;
-    }
-    setDetailLoading(true);
-    fetchClusterDetail(selectedId)
-      .then(setDetail)
-      .catch(() => setDetail(null))
-      .finally(() => setDetailLoading(false));
-  }, [selectedId]);
-
-  const filteredClusters = clusters.filter((c) =>
-    search ? c.name.toLowerCase().includes(search.toLowerCase()) : true,
+  const filteredTopics = topics.filter((t) =>
+    search ? t.title.toLowerCase().includes(search.toLowerCase()) : true,
   );
 
   /* Radial positions for network view */
   const centerX = 600;
   const centerY = 450;
   const positions = useMemo(
-    () => computeRadialPositions(filteredClusters, centerX, centerY),
-    [filteredClusters],
+    () => computeRadialPositions(filteredTopics, centerX, centerY),
+    [filteredTopics],
   );
 
-  const handleNodeClick = useCallback(
+  // 决策C：点击节点 → 跳转时间线并过滤该知识页（替代旧的成员/模式/矛盾详情面板）
+  const openTopic = useCallback(
     (id: string) => {
-      setSelectedId(selectedId === id ? null : id);
+      router.push(`/timeline?page=${encodeURIComponent(id)}`);
     },
-    [selectedId],
+    [router],
   );
 
-  const handleNodeDoubleClick = useCallback((id: string) => {
-    fetchClusterDetail(id)
-      .then(setExpandedDetail)
-      .catch(() => {});
-  }, []);
-
-  const handleDragStart = useCallback((id: string) => {
-    dragSource.current = id;
-  }, []);
-
-  const handleDrop = useCallback((targetId: string) => {
-    const sourceId = dragSource.current;
-    if (sourceId && sourceId !== targetId) {
-      console.log(
-        `[Bond] drag from ${sourceId} → ${targetId} — manual bond created`,
-      );
-    }
-    dragSource.current = null;
-  }, []);
+  const handleNodeSelect = useCallback(
+    (id: string) => {
+      setSelectedId((cur) => (cur === id ? null : id));
+    },
+    [],
+  );
 
   /* fit-to-view: scroll center node into view */
   const handleFitView = useCallback(() => {
@@ -508,16 +413,19 @@ export default function MapPage() {
           <div className="p-8">
             <p className="text-sm text-bark/40">加载中…</p>
           </div>
-        ) : filteredClusters.length === 0 ? (
-          <div className="p-8">
-            <p className="text-sm text-bark/40">暂无聚类数据</p>
-          </div>
         ) : viewMode === "contour" ? (
-          /* ── Contour Map view ── */
+          /* ── Contour Map view（等高线，已用 wiki-heatmap） ── */
           <KnowledgeContourMap
-            onSelectPage={(id) => setSelectedId(id)}
+            onSelectPage={(id) => openTopic(id)}
             className="min-h-[calc(100dvh-2.5rem)]"
           />
+        ) : filteredTopics.length === 0 ? (
+          <div className="flex flex-col items-center justify-center p-16 text-center">
+            <p className="text-3xl">🌱</p>
+            <p className="mt-3 text-sm text-bark/50">
+              还没有知识页。多记录一些想法，AI 会自动帮你编织出知识地图。
+            </p>
+          </div>
         ) : viewMode === "network" ? (
           /* ── Network Graph view ── */
           <div
@@ -533,10 +441,9 @@ export default function MapPage() {
           >
             {/* SVG connection layer */}
             <ConnectionLines
-              clusters={filteredClusters}
+              topics={filteredTopics}
               positions={positions}
               selectedId={selectedId}
-              detail={detail}
             />
 
             {/* Center root node */}
@@ -551,20 +458,16 @@ export default function MapPage() {
             </div>
 
             {/* Theme nodes */}
-            {filteredClusters.map((c) => {
-              const pos = positions[c.id];
+            {filteredTopics.map((t) => {
+              const pos = positions[t.wikiPageId];
               if (!pos) return null;
-              const isActive = c.recentlyActive;
-              const isSelected = selectedId === c.id;
+              const isActive = t.hasActiveGoal;
+              const isSelected = selectedId === t.wikiPageId;
               return (
                 <div
-                  key={c.id}
-                  draggable
-                  onDragStart={() => handleDragStart(c.id)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => handleDrop(c.id)}
-                  onClick={() => handleNodeClick(c.id)}
-                  onDoubleClick={() => handleNodeDoubleClick(c.id)}
+                  key={t.wikiPageId}
+                  onClick={() => handleNodeSelect(t.wikiPageId)}
+                  onDoubleClick={() => openTopic(t.wikiPageId)}
                   className={`absolute flex h-16 w-48 cursor-pointer items-center gap-2 rounded-xl border-2 bg-white px-3 transition-all ${
                     isSelected
                       ? "z-10 scale-105 border-deer shadow-lg"
@@ -576,10 +479,10 @@ export default function MapPage() {
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-bark">
-                      {c.name}
+                      {t.title}
                     </p>
                     <p className="mt-0.5 text-xs text-[#9B8E82]">
-                      {c.memberCount} 条记录
+                      {t.recordCount} 条记录
                     </p>
                   </div>
                   {isActive && (
@@ -592,9 +495,9 @@ export default function MapPage() {
         ) : (
           /* ── Mind Map view ── */
           <MindMapView
-            clusters={filteredClusters}
-            onSelect={handleNodeClick}
-            onDoubleClick={handleNodeDoubleClick}
+            topics={filteredTopics}
+            onSelect={handleNodeSelect}
+            onOpen={openTopic}
             selectedId={selectedId}
           />
         )}
@@ -605,131 +508,55 @@ export default function MapPage() {
           onFocusSearch={handleFocusSearch}
         />
 
-        {/* ── Semantic zoom overlay ── */}
-        {expandedDetail && (
-          <ExpandedNode
-            detail={expandedDetail}
-            onClose={() => setExpandedDetail(null)}
-          />
+        {/* ── Right panel: 选中节点快捷操作（决策C：详情改为跳时间线） ── */}
+        {selectedId && (
+          <div className="fixed right-0 top-0 z-20 flex h-full w-80 flex-col gap-3 border-l border-brand-border bg-white p-5 pt-16 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              className="mb-2 self-start text-xs text-bark/40 hover:text-bark"
+            >
+              ✕ 关闭
+            </button>
+            {(() => {
+              const t = topics.find((x) => x.wikiPageId === selectedId);
+              if (!t) return null;
+              return (
+                <>
+                  <h2 className="flex items-center gap-2 text-base font-bold text-bark">
+                    <span className="text-lg">🧩</span>
+                    {t.title}
+                  </h2>
+                  <p className="text-xs text-bark/60">{t.recordCount} 条记录</p>
+                  {t.activeGoals.length > 0 && (
+                    <section>
+                      <h3 className="mb-2 text-xs font-semibold text-bark/60">
+                        🎯 相关目标
+                      </h3>
+                      <ul className="space-y-1">
+                        {t.activeGoals.map((g) => (
+                          <li
+                            key={g.id}
+                            className="rounded px-2 py-1 text-xs text-bark"
+                          >
+                            {g.title}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openTopic(t.wikiPageId)}
+                    className="mt-2 w-full rounded-lg bg-deer/10 py-2 text-sm font-medium text-deer hover:bg-deer/20"
+                  >
+                    📖 查看该主题的记录
+                  </button>
+                </>
+              );
+            })()}
+          </div>
         )}
-
-        {/* ── Right panel: Node Detail (320px) ── */}
-        <div
-          className={`fixed right-0 top-0 z-20 h-full w-80 overflow-y-auto border-l border-brand-border bg-white p-5 pt-16 shadow-sm transition-transform duration-300 ${
-            selectedId ? "translate-x-0" : "translate-x-full"
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setSelectedId(null)}
-            className="mb-4 text-xs text-bark/40 hover:text-bark"
-          >
-            ✕ 关闭
-          </button>
-
-          {detailLoading && <p className="text-sm text-bark/40">加载中…</p>}
-
-          {detail && !detailLoading && (
-            <>
-              <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-bark">
-                <span className="text-lg">🧩</span>
-                {detail.name}
-              </h2>
-
-              {/* 📊 概览 */}
-              <section className="mb-4">
-                <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-bark/60">
-                  📊 概览
-                </h3>
-                <div className="space-y-1 text-xs text-bark/80">
-                  <p>记录数：{detail.members.length} 条</p>
-                  <p>
-                    最近活跃：
-                    {detail.members.length > 0
-                      ? detail.members
-                          .map((m) => m.created_at)
-                          .sort()
-                          .reverse()[0]
-                          ?.slice(0, 10) ?? "—"
-                      : "—"}
-                  </p>
-                  <p>
-                    密度：
-                    {detail.members.length > 10
-                      ? "高密度主题"
-                      : detail.members.length > 3
-                        ? "中等密度"
-                        : "低密度"}
-                  </p>
-                </div>
-              </section>
-
-              {/* 🎯 相关目标 */}
-              {detail.intents.length > 0 && (
-                <section className="mb-4">
-                  <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-bark/60">
-                    🎯 相关目标
-                  </h3>
-                  <ul className="space-y-1">
-                    {detail.intents.map((intent) => (
-                      <li
-                        key={intent.id}
-                        className="cursor-pointer rounded px-2 py-1 text-xs text-bark hover:bg-sand/60"
-                      >
-                        {intent.nucleus}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              {/* 📝 最近记录 */}
-              <section className="mb-4">
-                <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-bark/60">
-                  📝 最近记录
-                </h3>
-                <ul className="space-y-1">
-                  {detail.members.slice(0, 5).map((m) => (
-                    <li
-                      key={m.id}
-                      className="cursor-pointer rounded px-2 py-1 text-xs text-bark hover:bg-sand/60"
-                      title="点击跳转到时间线"
-                    >
-                      {m.nucleus}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-
-              {/* 🔗 关联主题 */}
-              {detail.patterns.length > 0 && (
-                <section>
-                  <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-bark/60">
-                    🔗 关联主题
-                  </h3>
-                  <ul className="space-y-2">
-                    {detail.patterns.map((p) => (
-                      <li key={p.id} className="text-xs text-bark">
-                        <div className="mb-1 flex items-center justify-between">
-                          <span>{p.nucleus}</span>
-                          <span className="text-[#9B8E82]">
-                            {Math.round(p.confidence * 100)}%
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full rounded-full bg-sand">
-                          <div
-                            className="h-1.5 rounded-full bg-deer/30"
-                            style={{ width: `${p.confidence * 100}%` }}
-                          />
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-            </>
-          )}
-        </div>
       </div>
     </PCLayout>
   );

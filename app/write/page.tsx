@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { api } from '@/shared/lib/api'
+import { fetchTopics } from '@/shared/lib/api/topics'
 import { toast as sonnerToast } from 'sonner'
 import { CommandPalette, type Command } from '@/features/writing/components/command-palette'
 import { PCLayout } from '@/components/layout/pc-layout'
@@ -153,15 +154,16 @@ export default function WritePage() {
     }
   }, [])
 
-  // Load @ items (clusters + goals)
+  // Load @ items (知识页 topics + goals)
+  // fix-cluster-frontend-removal：候选改用 fetchTopics（知识页），替代已废弃的 cognitive/clusters
   const loadAtItems = useCallback(async () => {
     try {
-      const [clusters, goals] = await Promise.all([
-        api.get<Array<{ id: string; name: string }>>('/api/v1/cognitive/clusters').catch(() => []),
+      const [topics, goals] = await Promise.all([
+        fetchTopics().catch(() => []),
         api.get<Array<{ id: string; title: string }>>('/api/v1/goals').catch(() => []),
       ])
       const items: PopupItem[] = [
-        ...(clusters ?? []).map((c) => ({ id: `topic:${c.id}`, label: c.name })),
+        ...(topics ?? []).map((t) => ({ id: `topic:${t.wikiPageId}`, label: t.title })),
         ...(goals ?? []).map((g) => ({ id: `goal:${g.id}`, label: g.title })),
       ]
       setAtItems(items)

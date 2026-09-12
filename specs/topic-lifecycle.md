@@ -376,6 +376,7 @@ GET /api/v1/goals
 - [ ] 收获沉淀 AI 调用失败：Goal 仍标记 completed，harvest Strike 异步重试
 - [ ] 多个 Goal 同时完成：每个独立生成回顾 Strike
 - [ ] prefers-reduced-motion：阶段间渐变动画降级为 instant
+- [ ] 前端不得再调用已废弃的 `/cognitive/clusters` 系列接口 — 主题数据源统一为 `fetchTopics`（TopicItem：wikiPageId/title/recordCount，无 keywords 字段）；@关联匹配、侧栏导航、地图均基于 Wiki Page/Topic（回写自 fix-cluster-frontend-removal）
 
 ## 验收标准
 

@@ -19,7 +19,7 @@ import { useConfirmDialog } from "@/shared/components/confirm-dialog";
 import { InsightCard } from "./insight-card";
 import { MarkdownContent } from "@/shared/components/markdown-content";
 import { api } from "@/shared/lib/api";
-import { fetchCognitiveStats, type CognitiveStats } from "@/shared/lib/api/cognitive";
+import { fetchTopics } from "@/shared/lib/api/topics";
 
 interface NotesTimelineProps {
   filter?: string;
@@ -89,15 +89,19 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
 
-  // Insight card: fetch top cluster for "路路发现"
+  // Insight card: 「路路发现」改用知识页（topic）热度数据，取记录数最多的知识页
+  // （替代已废弃的 stats.top_clusters；fix-cluster-frontend-removal）
   const [insightText, setInsightText] = useState<string | null>(null);
   useEffect(() => {
-    fetchCognitiveStats()
-      .then((stats) => {
-        const top = stats.top_clusters?.[0];
-        if (top) {
+    fetchTopics()
+      .then((topics) => {
+        if (!topics || topics.length === 0) return;
+        const top = [...topics].sort(
+          (a, b) => (b.recordCount ?? 0) - (a.recordCount ?? 0),
+        )[0];
+        if (top && top.recordCount > 0) {
           setInsightText(
-            `你最近在关注「${top.name}」，共 ${top.count} 条相关想法`,
+            `你最近在关注「${top.title}」，共 ${top.recordCount} 条相关想法`,
           );
         }
       })

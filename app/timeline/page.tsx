@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, type MouseEvent } from 'react'
-import { fetchClusters, type ClusterSummary } from '@/shared/lib/api/cognitive'
+import { fetchTopics, type TopicItem } from '@/shared/lib/api/topics'
 import { listRecords, getRecord } from '@/shared/lib/api/records'
 import { PCLayout } from '@/components/layout/pc-layout'
 import { captureStore } from '@/shared/lib/capture-store'
@@ -32,23 +32,32 @@ function formatTime(dateStr: string): string {
 }
 
 export default function TimelinePage() {
-  const [clusters, setClusters] = useState<ClusterSummary[]>([])
-  const [selectedCluster, setSelectedCluster] = useState<string | null>(null)
+  // 决策A：左侧主题栏改用知识页（topic）导航
+  const [topics, setTopics] = useState<TopicItem[]>([])
+  // selectedPageId 为知识页 wikiPageId（null 表示「全部」）
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(null)
   const [records, setRecords] = useState<any[]>([])
   const [selectedRecord, setSelectedRecord] = useState<any | null>(null)
-  const [loadingClusters, setLoadingClusters] = useState(true)
+  const [loadingTopics, setLoadingTopics] = useState(true)
   const [loadingRecords, setLoadingRecords] = useState(false)
   const [filter, setFilter] = useState<FilterType>('全部')
   const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set())
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; clusterId: string } | null>(null)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
+  // 支持地图节点跳转：URL query ?page=<wikiPageId> 初始化 selectedPageId
   useEffect(() => {
-    fetchClusters()
-      .then(setClusters)
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const page = params.get('page')
+    if (page) setSelectedPageId(page)
+  }, [])
+
+  useEffect(() => {
+    fetchTopics()
+      .then(setTopics)
       .catch(() => {})
-      .finally(() => setLoadingClusters(false))
+      .finally(() => setLoadingTopics(false))
   }, [])
 
   // §7.4: 账号身份变化（登录/登出）时重新加载，避免视图显示旧账号数据
@@ -70,10 +79,10 @@ export default function TimelinePage() {
       const localPromise = captureStore
         .listByKind('diary', 200)
         .catch(() => [])
-      // 过滤到当前 notebook（本地端侧过滤，避免与服务端分页耦合）
+      // 决策A：按知识页（wiki_page_id）过滤；__inbox__ 表示未归类
       const serverPromise = listRecords({
         limit: 50,
-        notebook: selectedCluster ?? undefined,
+        wiki_page_id: selectedPageId ?? undefined,
       }).catch(() => [] as any[])
 
       const [localAll, serverRecords] = await Promise.all([
@@ -82,15 +91,15 @@ export default function TimelinePage() {
       ])
       if (cancelled) return
 
-      // §7.4: 先做跨账号严格隔离，再按 notebook 过滤
+      // §7.4: 跨账号严格隔离
       const viewCtx = {
         currentUserId: getCurrentUser()?.id ?? null,
         currentSessionBatchId: peekGuestBatchId(),
       }
       const isolated = filterCapturesByAccountView(localAll, viewCtx)
-      const local = selectedCluster
-        ? isolated.filter((c) => c.notebook === selectedCluster)
-        : isolated
+      // 选中具体知识页时，本地未同步草稿尚未被 AI 归类（无 wiki_page_id），
+      // 不应出现在该知识页视图中；仅「全部」时展示本地草稿。
+      const local = selectedPageId ? [] : isolated
 
       const merged: TimelineRow[] = mergeTimeline(local, serverRecords, {
         // M1：防 strict-mode 双触发 + worker 竞争覆盖：只在 fresh.syncStatus !== 'synced' 时 update。
@@ -119,7 +128,7 @@ export default function TimelinePage() {
     return () => {
       cancelled = true
     }
-  }, [selectedCluster, authGen])
+  }, [selectedPageId, authGen])
 
   const handleRecordClick = useCallback(async (id: string) => {
     try {
@@ -140,23 +149,8 @@ export default function TimelinePage() {
     })
   }, [])
 
-  const handleTopicContextMenu = useCallback((e: MouseEvent, clusterId: string) => {
-    e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, clusterId })
-  }, [])
-
-  const handleContextAction = useCallback((action: string, clusterId: string) => {
-    console.log(`${action} topic:`, clusterId)
-    setContextMenu(null)
-  }, [])
-
-  // Close context menu on click anywhere
-  useEffect(() => {
-    if (!contextMenu) return
-    const close = () => setContextMenu(null)
-    window.addEventListener('click', close)
-    return () => window.removeEventListener('click', close)
-  }, [contextMenu])
+  // 决策B：右键「重命名/合并/删除」与「+新主题」已移除
+  // （手动分类与产品理念冲突，主题由 AI 编译为 Wiki Page 自然涌现）
 
   const filteredRecords = records.filter((r) => {
     if (filter === '语音' && r.source !== 'voice') return false
@@ -176,61 +170,42 @@ export default function TimelinePage() {
 
   return (
     <PCLayout>
-    <div className="h-dvh bg-cream flex" onClick={() => setContextMenu(null)}>
-      {/* Left: Structure Navigation */}
+    <div className="h-dvh bg-cream flex">
+      {/* Left: 知识页（topic）导航 — 决策A */}
       <aside className="w-[200px] shrink-0 border-r border-brand-border overflow-y-auto bg-sand">
         <div className="p-3">
           <h2 className="text-xs font-display text-bark/50 uppercase tracking-wider mb-2">主题</h2>
           <button
-            onClick={() => setSelectedCluster(null)}
+            onClick={() => setSelectedPageId(null)}
             className={`w-full text-left px-2 py-1.5 rounded text-sm transition-colors duration-200 ease-out ${
-              selectedCluster === null ? 'bg-cream text-bark font-bold' : 'text-bark/70 hover:bg-sand/50'
+              selectedPageId === null ? 'bg-cream text-bark font-bold' : 'text-bark/70 hover:bg-sand/50'
             }`}
           >
             全部
           </button>
-          {loadingClusters ? (
+          {loadingTopics ? (
             <p className="text-xs text-bark/40 px-2 py-4">加载中…</p>
           ) : (
-            clusters.map((c) => (
+            topics.map((t) => (
               <button
-                key={c.id}
-                onClick={() => setSelectedCluster(c.id)}
-                onContextMenu={(e) => handleTopicContextMenu(e, c.id)}
+                key={t.wikiPageId}
+                onClick={() => setSelectedPageId(t.wikiPageId)}
                 className={`w-full text-left px-2 py-1.5 rounded text-sm transition-colors duration-200 ease-out ${
-                  selectedCluster === c.id ? 'bg-cream text-bark font-bold' : 'text-bark/70 hover:bg-sand/50'
+                  selectedPageId === t.wikiPageId ? 'bg-cream text-bark font-bold' : 'text-bark/70 hover:bg-sand/50'
                 }`}
               >
                 <span className="flex items-center gap-1">
-                  <span className="block truncate">{typeof c.name === 'string' ? c.name : String(c.name)}</span>
-                  {c.recentlyActive && (
+                  <span className="block truncate">{t.title}</span>
+                  {t.hasActiveGoal && (
                     <span className="inline-block w-1.5 h-1.5 rounded-full bg-deer shrink-0" />
                   )}
                 </span>
-                <span className="text-xs text-bark/40">{c.memberCount} 条</span>
+                <span className="text-xs text-bark/40">{t.recordCount} 条</span>
               </button>
             ))
           )}
-          <button
-            onClick={() => console.log('新主题')}
-            className="w-full text-left px-2 py-1.5 mt-2 rounded text-sm text-deer hover:bg-sand/50 transition-colors duration-200 ease-out"
-          >
-            + 新主题
-          </button>
         </div>
       </aside>
-
-      {/* Context menu */}
-      {contextMenu && (
-        <div
-          className="fixed z-50 bg-white border border-brand-border rounded-lg shadow-md py-1 text-sm text-bark"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-        >
-          <button onClick={() => handleContextAction('rename', contextMenu.clusterId)} className="block w-full text-left px-4 py-1.5 hover:bg-sand/50">重命名</button>
-          <button onClick={() => handleContextAction('merge', contextMenu.clusterId)} className="block w-full text-left px-4 py-1.5 hover:bg-sand/50">合并</button>
-          <button onClick={() => handleContextAction('delete', contextMenu.clusterId)} className="block w-full text-left px-4 py-1.5 hover:bg-sand/50 text-red-600">删除</button>
-        </div>
-      )}
 
       {/* Center: Diary Card Flow */}
       <main className="flex-1 min-w-0 overflow-y-auto">
@@ -333,9 +308,11 @@ export default function TimelinePage() {
                       <div className="flex items-center gap-2 mt-2 text-xs text-bark/50">
                         {r.tags?.length > 0 && (
                           <div className="flex gap-1 flex-wrap">
-                            {r.tags.map((t: string) => (
-                              <span key={t} className="px-1.5 py-0.5 bg-sand rounded text-[#6B5E52]">
-                                {t}
+                            {/* tags 为 { id, name } 对象数组（与后端 GET /api/v1/records 契约一致）；
+                                regression: fix-timeline-tags-crash — 禁止直接渲染对象，必须取 .name */}
+                            {r.tags.map((t: { id: string; name: string }, i: number) => (
+                              <span key={t.id ?? i} className="px-1.5 py-0.5 bg-sand rounded text-[#6B5E52]">
+                                {t.name}
                               </span>
                             ))}
                           </div>
@@ -439,8 +416,12 @@ export default function TimelinePage() {
                     <span className="font-semibold text-bark/50">📂 所属主题：</span>
                     <button
                       onClick={() => {
-                        const match = clusters.find((c) => c.name === selectedRecord.notebook || c.id === selectedRecord.notebook)
-                        if (match) setSelectedCluster(match.id)
+                        // 优先用记录自带的 wiki_page_id 过滤；否则按知识页标题匹配
+                        const pageId =
+                          selectedRecord.wiki_page_id ??
+                          topics.find((t) => t.title === selectedRecord.notebook)?.wikiPageId ??
+                          null
+                        if (pageId) setSelectedPageId(pageId)
                       }}
                       className="text-deer underline hover:text-deer/80 transition-colors duration-200 ease-out"
                     >
@@ -486,9 +467,10 @@ export default function TimelinePage() {
                   <div>
                     <dt className="text-bark/40">标签</dt>
                     <dd className="flex flex-wrap gap-1 mt-1">
-                      {selectedRecord.tags.map((t: string) => (
-                        <span key={t} className="px-1.5 py-0.5 bg-sand rounded text-bark/70">
-                          {t}
+                      {/* regression: fix-timeline-tags-crash — 详情面板标签同样为对象数组，取 .name */}
+                      {selectedRecord.tags.map((t: { id: string; name: string }, i: number) => (
+                        <span key={t.id ?? i} className="px-1.5 py-0.5 bg-sand rounded text-bark/70">
+                          {t.name}
                         </span>
                       ))}
                     </dd>
