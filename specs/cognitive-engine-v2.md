@@ -389,6 +389,7 @@ const TIER2_DAILY_HOUR = 3;          // 每日 3AM 触发
 - [ ] 并发 Tier2 → 锁保护，跳过重复执行
 - [ ] snapshot JSON 损坏 → 降级为冷启动模式
 - [ ] material Strike 不参与目标涌现计算
+- [ ] record.metadata 列必须存在（migration 076 补齐，JSONB 默认 `{}`）；@路由结果、预抽取结果、轻量分类结果均写入该列，写入失败不得中断主 digest 流程（回写自 fix-record-metadata-column）
 
 ## 验收标准
 

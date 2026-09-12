@@ -1,0 +1,26 @@
+-- ============================================================
+-- 076: record 表新增 metadata JSONB 列
+--
+-- 背景：
+--   gateway/src/db/repositories/record.ts 的 Record 接口声明了 metadata，
+--   且 mergeMetadata（record.ts:427-436）执行：
+--     UPDATE record SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb ...
+--   但 supabase/migrations 中从未给 record 表创建过 metadata 列。
+--   migration 061 的注释「record.metadata 已有」是错误的 —— 该列实际不存在。
+--
+-- 现象：
+--   提交无 @路由前缀的普通日记触发轻量分类时，三处写入点全部失败
+--   （PostgreSQL 42703: column "metadata" does not exist）：
+--     - gateway/src/handlers/digest.ts:137         → 写 target_path（@路由解析结果）
+--     - gateway/src/handlers/digest.ts:153         → 写 pre_extract（预抽取结构化信息）
+--     - gateway/src/cognitive/lightweight-classifier.ts:148 → 写 classified_path（AI 分类路径）
+--   这三处均已有容错（try/catch、.catch、fire-and-forget），错误被静默吞掉，
+--   导致日记的自动归类静默失败。
+--
+-- 修复：
+--   补上 metadata JSONB 列，类型与默认值对齐 wiki_page.metadata（054_wiki_page.sql:18）。
+--   历史数据自动获得 '{}'，无需 backfill，无需索引。
+--   加列后，digest 中原本被 catch 吞掉的 metadata 错误消失，归类功能恢复。
+-- ============================================================
+
+ALTER TABLE record ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
