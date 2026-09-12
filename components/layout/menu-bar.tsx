@@ -113,6 +113,7 @@ export function MenuBar({
             <button
               key={a.action}
               onClick={() => onAction(a.action)}
+              aria-label={a.action}
               className="relative px-2 py-1 rounded-lg text-sm hover:bg-sand transition flex items-center gap-0.5"
             >
               <Icon size={18} />
