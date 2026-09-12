@@ -10,7 +10,7 @@
 6. superseded 状态的 spec 已被合并，永远不要引用它们，使用 superseded_by 指向的文件
 -->
 
-> 最后更新：2026-05-02 | 共 114 个 spec（6 active / 6 draft / 72 completed / 31 superseded / 3 deprecated）
+> 最后更新：2026-06-18 | 共 119 个 spec（6 active / 6 draft / 77 completed / 31 superseded / 3 deprecated）
 
 ## 🔵 Active（当前有效，可直接引用和修改）
 
@@ -43,6 +43,11 @@
 
 | id | title | domain | file |
 |----|-------|--------|------|
+| fix-record-metadata-column | Fix: record.metadata 列缺失致轻量分类失败 | cognitive | fix-record-metadata-column.md |
+| fix-todo-device-id-residual | Fix: todo/notification device_id 外键残留 | infra | fix-todo-device-id-residual.md |
+| fix-timeline-tags-crash | Fix: 时间线 tags 渲染对象致整页崩溃 | ui | fix-timeline-tags-crash.md |
+| fix-cluster-frontend-removal | Fix: 清除前端 Cluster，地图/时间线改 Wiki/Topic | cognitive | fix-cluster-frontend-removal.md |
+| fix-pc-menubar-wiring | Fix: PC MenuBar 按钮接线 4 面板 | ui | fix-pc-menubar-wiring.md |
 | cognitive-wiki-core | 认知 Wiki — 核心模型与编译管线 | cognitive | cognitive-wiki-core.md |
 | cognitive-wiki-lifecycle | 认知 Wiki — 搜索、热力与前端适配 | cognitive | cognitive-wiki-lifecycle.md |
 | cognitive-wiki-migration | 认知 Wiki — 依赖、接口与实施阶段 | cognitive | cognitive-wiki-migration.md |

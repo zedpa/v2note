@@ -16,3 +16,10 @@ harmony/build/
 harmony/entry/build/
 harmony/.hvigor/
 harmony/local.properties
+
+# 调试/工具产物（不入库）
+.playwright-mcp/
+/*.png
+.graphify_*
+tsconfig.tsbuildinfo
+test-results/

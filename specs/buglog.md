@@ -19,6 +19,52 @@
 
 （按时间倒序，新条目添加在此处下方）
 
+### 2026-06-18 [bug] record.metadata 列缺失导致轻量分类/预抽取静默失败
+- **现象**：提交无 @路由的普通日记后，后端日志 `[digest] 轻量分类失败: column "metadata" does not exist`（42703），日记自动归类静默失效
+- **根因**：`record.ts:432 mergeMetadata` 写 `record.metadata`，三处写入点（digest.ts:137/153、lightweight-classifier.ts:148）依赖该列，但从无 migration 创建它；migration 061 注释「record.metadata 已有」是错误的。代码领先于 DB schema
+- **修复**：新增 migration 076 `ALTER TABLE record ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb`（对齐 wiki_page.metadata）；三处容错已存在，未改稳定代码
+- **回归测试**：`gateway/src/db/repositories/record-metadata.test.ts` — 4 个用例，标注 `regression: fix-record-metadata-column`
+- **教训**：代码引用 DB 列/字段前必须确认对应 migration 存在；migration 注释不可信，以实际 DDL 为准
+- **已提炼**：❌ 仅此例
+
+### 2026-06-18 [bug] todo/notification 写入 device_id 外键残留导致待办无法创建、通知无法持久化
+- **现象**：(1) AI 提取的待办写入失败 `violates foreign key "todo_device_id_fkey" — Key (device_id)=(<user_id>) is not present in table "device"`；(2) proactive 通知 `null value in column "device_id" of relation "notification" violates not-null`
+- **根因**：项目已全面迁移 user_id（fix-remove-device-id/fix-device-id-cleanup），但 migration 044 清理身份字段时遗漏 todo 表（034 引入 NOT NULL+FK）和 notification 表（032）；认知层 6 处代码仍构造 device_id 回退用 user_id，device 表无此记录
+- **修复**：migration 077 解除 todo/notification 的 device_id NOT NULL + DROP FK；清理 7 处代码残留（todo-projector/wiki-compiler/goal-page-factory/process/ai-diary-stage/notification.ts/event-bus 死字段）
+- **回归测试**：`gateway/src/cognitive/todo-projector.test.ts`、`gateway/src/db/repositories/notification.test.ts` — 标注 `regression: fix-todo-device-id-residual`
+- **教训**：身份字段迁移必须全链路（DB migration 所有表 + 认知层/handler/repo 所有写入点 + 事件 payload），一次性 migration 容易漏表；见 docs/pitfalls/migration.md
+- **已提炼**：✅ 呼应 migration.md「身份迁移全链路」
+
+### 2026-06-18 [bug] 时间线页 tags 渲染对象导致整页崩溃白屏
+- **现象**：进入 PC `/timeline` 整页白屏 `Objects are not valid as a React child (found: object with keys {id, name})`
+- **根因**：后端 `GET /records` 返回 `tags: {id,name}[]`，但 `app/timeline/page.tsx:336/489` 把元素当字符串渲染（`key={t}`/`{t}`）。前端类型链分裂：timeline 用 any[]、NoteItem.tags 是合成的 string[]
+- **修复**：timeline 两处改 `key={t.id}` + `{t.name}`，类型内联标注；不动 NoteItem 的 string[] 链路（note-card/notes-timeline 数据源不同）
+- **回归测试**：`app/timeline/page.test.tsx` — 4 个用例，标注 `regression: fix-timeline-tags-crash`
+- **教训**：前后端数据契约（对象 vs 字符串）必须一致；同一数据在不同链路的类型分裂要识别清楚，勿盲目统一类型
+- **已提炼**：❌ 仅此例
+
+### 2026-06-18 [bug] 前端残留已废弃 Cluster 调用导致地图 404 空数据
+- **现象**：地图页 `/cognitive/clusters` 404、显示「暂无聚类数据」；写作@提及/全局搜索/时间线侧栏静默失败
+- **根因**：旧模型 Cluster 已在 migration 064 DROP、后端删路由，但前端 13 个文件仍调 cluster API（迁移前端清理残留）
+- **修复**：地图/时间线/写作/搜索/notes 全改用 fetchTopics + wiki-heatmap；时间线侧栏改 topic 导航（wiki_page_id 过滤）；移除手动主题 CRUD（决策B）；地图节点点击跳时间线（决策C）；删 ClusterSummary/Member/Detail 类型 + fetchClusters/fetchClusterDetail/createBond/updateCluster/dissolveCluster
+- **回归测试**：`app/map/page.test.tsx`、`app/timeline/topic-nav.test.ts`、`shared/lib/api/cluster-removal.test.ts`（lint 式守护） — 标注 `regression: fix-cluster-frontend-removal`
+- **教训**：DROP TABLE 废弃概念后，前端调用与类型必须同步清理（不只后端）；lint 式 grep 守护测试可防回潮；手动分类功能与「结构涌现」产品理念冲突应一并移除
+- **已提炼**：✅ 呼应 migration.md「DROP TABLE 清理全链路」
+
+### 2026-06-18 [bug] PC 端 MenuBar 功能按钮未接线（TODO 占位）
+- **现象**：PC 顶栏「搜索/语音/行动/回顾/设置」点击只打印日志、无任何界面
+- **根因**：`pc-layout.tsx:36 handleAction` 是 `// TODO: wire up actions` 占位
+- **修复**：单 activePanel state 接线 4 个已有面板（GlobalSearch/ActionPanel/ReviewOverlay/SettingsEditor，互斥）+ 语音跳 /write；图标按钮补 aria-label；ActionPanel 改条件渲染消除未打开时的 404 噪音
+- **回归测试**：`components/layout/pc-layout.test.tsx` — 10 个用例，标注 `regression: fix-pc-menubar-wiring`
+- **教训**：`// TODO` 占位应有追踪机制，避免长期悬空成为用户可见的「死按钮」
+- **已提炼**：❌ 仅此例
+
+### 2026-06-18 [流程改进] E2E 顶栏点击与新用户冷启动遮罩
+- **现象**：MenuBar E2E 多轮失败——(1) `test()` 的 page fixture 每个测试独立 context（误以为 serial 共享）导致 token 丢失跳登录页；(2) 新注册用户首屏 first-run 遮罩拦截首次点击；(3) PC 顶栏可滚出视口，Playwright 真实坐标 `.click()` 落空
+- **改进**：(1) 共享 page 用 `beforeAll` 创建 context；(2) beforeAll 关闭 first-run 遮罩 + 每日回顾弹窗；(3) 顶栏按钮改用 `page.evaluate` DOM click 绕过视口/覆盖
+- **教训**：① Playwright serial 模式不共享 context，跨 test 状态须用 beforeAll + 外部变量；② 顶栏类可滚出视口的元素，E2E 用 DOM click 比真实坐标 click 稳定；③ 后端异步管线（AI 归类/待办提取）的 E2E 用单元测试覆盖逻辑、E2E 只做冒烟更可靠
+- **已提炼**：建议补充到 docs/e2e-patterns.md（顶栏 DOM click + serial context 模式）
+
 ### 2026-04-20 [bug] 历史低质量目标未清理 + cluster_id 孤儿列残留
 - **现象**：侧边栏目标列表杂乱——口语化短期事项、空壳无子任务目标、过期 suggested、语义重复大量积压；todo.cluster_id 引用已删除的 strike 表
 - **根因**：(1) 迁移 067 只做精确文本去重，语义重复和空壳目标需手动脚本但从未运行；(2) 手动脚本 Rule 3 无年龄保护；(3) 每日维护无目标质量阶段；(4) wiki-compile prompt 缺乏 goal_sync 质量门控；(5) 迁移 064 �� strike 表后未清理 cluster_id

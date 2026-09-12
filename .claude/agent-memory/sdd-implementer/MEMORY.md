@@ -1,0 +1,1 @@
+- [device_id todo 残留](project_device_id_residuals.md) — fix-todo-device-id-residual 之外仍写 device_id 到 todo 表的点（createGoalAsTodo/工具定义）

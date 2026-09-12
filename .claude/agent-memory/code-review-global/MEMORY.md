@@ -1,1 +1,4 @@
 - [Wiki Migration](project_wiki_migration.md) — Strike→Wiki compile migration: digest simplification, fake StrikeEntry tech debt, missing record.embedding column
+- [Cluster Frontend Removal](project_cluster_frontend_removal.md) — 前端去 Cluster 改 topics 的真实 blast radius（timeline 是导航 UI 非侧栏，structure-panel 缺 keywords）
+- [Identity Migration Residuals](project_identity_migration_residuals.md) — device_id→user_id 迁移漏了 todo 表 + 隐藏残留（TodoCreatedEvent.deviceId 死字段）
+- [Gateway Test Baseline](project_gateway_test_baseline.md) — gateway 全量测试约 34 个预存量失败（mock 基建），审查时勿误判为回归 + 对照实验手法
