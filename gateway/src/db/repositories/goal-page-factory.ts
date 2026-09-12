@@ -34,7 +34,6 @@ export async function createGoalPageWithTodo(
   }, client);
 
   await todoRepo.create({
-    device_id: userId,
     user_id: userId,
     text: title,
     status: "active",

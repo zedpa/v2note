@@ -5,7 +5,6 @@
 
 import * as todoRepo from "../db/repositories/todo.js";
 import * as goalRepo from "../db/repositories/goal.js";
-import * as recordRepo from "../db/repositories/record.js";
 import { queryOne } from "../db/pool.js";
 import { eventBus, type TodoCreatedEvent } from "../lib/event-bus.js";
 import type { Todo } from "../db/repositories/todo.js";
@@ -123,19 +122,12 @@ export async function projectIntendStrike(
   const parsed = parseIntendField(input.field ?? {});
   const uid = userId ?? input.user_id;
 
-  // 获取真实 device_id（从 record 或 device 表）
-  let deviceId = uid;
-  if (input.source_id) {
-    const rec = await recordRepo.findById(input.source_id);
-    if (rec?.device_id) deviceId = rec.device_id;
-  }
-
+  // device_id 已废弃：身份统一由 user_id 承载，不再构造/写入 device_id（fix-todo-device-id-residual）
   const matchedGoalId = (input.field as any)?.matched_goal_id ?? undefined;
   const createFields: Parameters<typeof todoRepo.create>[0] = {
     record_id: input.source_id,
     text: input.nucleus,
     user_id: uid,
-    device_id: deviceId,
     parent_id: matchedGoalId,
   };
 
@@ -161,7 +153,6 @@ export async function projectIntendStrike(
 
   // 通知前端：待办已创建
   eventBus.emit("todo.created", {
-    deviceId,
     userId: uid,
     todoText: input.nucleus,
     todoId: todo.id,

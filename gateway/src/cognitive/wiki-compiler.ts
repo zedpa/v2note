@@ -719,15 +719,8 @@ export async function executeInstructions(
           }
         }
 
-        // 保留 raw SQL：recordRepo 没有按 user_id 查 device_id 的方法
-        const deviceRow = await client.query(
-          `SELECT device_id FROM record WHERE user_id = $1 LIMIT 1`,
-          [userId],
-        );
-        const deviceId = deviceRow.rows[0]?.device_id ?? userId;
-
+        // device_id 已废弃：身份统一由 user_id 承载（fix-todo-device-id-residual）
         await todoRepo.create({
-          device_id: deviceId,
           user_id: userId,
           text: gs.title,
           status: gs.status ?? "active",

@@ -643,14 +643,13 @@ export class ProactiveEngine {
     try {
       // DB 去重：今天是否已发过同类通知
       const exists = await notificationRepo.hasTodayNotification(
-        type, device.userId, undefined,
+        type, device.userId,
       );
       if (exists) {
         console.log(`[proactive] Notification ${type} already sent today for ${device.userId}, skip`);
         return false;
       }
       await notificationRepo.create({
-        deviceId: undefined,
         userId: device.userId,
         type,
         title,

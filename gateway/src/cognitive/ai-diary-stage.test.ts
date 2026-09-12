@@ -128,8 +128,9 @@ describe("ai-diary-stage (Phase 14.10)", () => {
     expect(result.summaryRecordCreated).toBe(false);
   });
 
-  it("should_use_user_id_as_device_id_fallback", async () => {
-    // 当 query 查不到 device_id 时
+  // regression: fix-todo-device-id-residual
+  // device_id 已废弃：ai_diary record 身份统一由 user_id 承载，不再构造/写入 device_id
+  it("should_create_record_without_device_id", async () => {
     mockQuery.mockResolvedValue([] as any);
     mockGetMessages.mockResolvedValue([
       { id: "m1", user_id: "u-1", role: "user", content: "关于供应链的问题，铝价涨了5%需要调整采购策略，需要综合评估各个维度的影响和应对方案", parts: null, compressed: false, created_at: "2026-04-11T09:00:00Z" },
@@ -140,6 +141,7 @@ describe("ai-diary-stage (Phase 14.10)", () => {
 
     expect(mockCreateRecord).toHaveBeenCalled();
     const createCall = mockCreateRecord.mock.calls[0][0];
-    expect(createCall.device_id).toBe("u-1");
+    expect(createCall).not.toHaveProperty("device_id");
+    expect(createCall.user_id).toBe("u-1");
   });
 });

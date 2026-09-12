@@ -45,7 +45,6 @@ export const sendNotificationTool: ToolDefinition = {
 
     // 写入 notification 表（前端通过 WebSocket 推送给用户）
     await notificationRepo.create({
-      deviceId: ctx.deviceId,
       userId: ctx.userId,
       type: "ai_proactive",
       title: args.title,

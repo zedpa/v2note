@@ -207,6 +207,68 @@ describe("Phase 14.2: goal/project 粒度不再创建 goal", () => {
   });
 });
 
+describe("regression: fix-todo-device-id-residual", () => {
+  it("should_create_todo_without_device_id_when_record_device_id_is_null", async () => {
+    // 新身份模型：record.device_id 为 null
+    const recordMock = await import("../db/repositories/record.js");
+    vi.mocked(recordMock.findById).mockResolvedValueOnce({ device_id: null } as any);
+
+    const input = makeIntend({
+      nucleus: "周五前完成季度报告",
+      source_id: "record-null-dev",
+      user_id: "user-1",
+    });
+    const createdTodo = makeTodo({ id: "todo-null-dev", text: input.nucleus });
+    mockTodoCreate.mockResolvedValue(createdTodo);
+
+    const result = await projectIntendStrike(input, "user-1");
+
+    expect(result).toBeDefined();
+    expect(mockTodoCreate).toHaveBeenCalledTimes(1);
+    const createArg = mockTodoCreate.mock.calls[0][0];
+    // 关键断言：不再构造/写入 device_id，避免触发 device 外键失败
+    expect(createArg).not.toHaveProperty("device_id");
+    expect(createArg.user_id).toBe("user-1");
+  });
+
+  it("should_create_todo_without_device_id_when_record_device_id_present", async () => {
+    // 防御性：projector 当前已不再查 record.device_id（fix-todo-device-id-residual 已移除该回退）。
+    // 此 mock 模拟「即使未来误恢复查询、record 带历史 device_id」，确保仍不写入 todo.device_id。
+    const recordMock = await import("../db/repositories/record.js");
+    vi.mocked(recordMock.findById).mockResolvedValueOnce({ device_id: "legacy-device" } as any);
+
+    const input = makeIntend({
+      nucleus: "整理旧档案",
+      source_id: "record-legacy",
+      user_id: "user-1",
+    });
+    const createdTodo = makeTodo({ id: "todo-legacy", text: input.nucleus });
+    mockTodoCreate.mockResolvedValue(createdTodo);
+
+    await projectIntendStrike(input, "user-1");
+
+    const createArg = mockTodoCreate.mock.calls[0][0];
+    expect(createArg).not.toHaveProperty("device_id");
+  });
+
+  it("should_emit_todo_created_event_without_device_id", async () => {
+    const input = makeIntend({
+      nucleus: "买菜",
+      source_id: "record-1",
+      user_id: "user-1",
+    });
+    const createdTodo = makeTodo({ id: "todo-no-dev", text: input.nucleus });
+    mockTodoCreate.mockResolvedValue(createdTodo);
+
+    await projectIntendStrike(input, "user-1");
+
+    expect(mockEventEmit).toHaveBeenCalledTimes(1);
+    const evt = mockEventEmit.mock.calls[0][1];
+    expect(evt).not.toHaveProperty("deviceId");
+    expect(evt.userId).toBe("user-1");
+  });
+});
+
 describe("创建后触发 todo.created 事件", () => {
   it("should_emit_todo_created_event", async () => {
     const input = makeIntend({

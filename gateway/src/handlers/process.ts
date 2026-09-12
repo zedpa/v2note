@@ -292,7 +292,6 @@ export async function processEntry(payload: ProcessPayload): Promise<ProcessResu
           await todoRepo.dedupCreate({
             text: t.text,
             user_id: payload.userId,
-            device_id: payload.deviceId,
             record_id: payload.recordId,
             scheduled_start: t.scheduled_start,
             priority: t.priority === "high" ? 5 : t.priority === "medium" ? 3 : t.priority === "low" ? 1 : undefined,

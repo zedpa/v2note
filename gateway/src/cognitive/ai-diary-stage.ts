@@ -38,8 +38,7 @@ export async function generateAiDiaryRecords(
     summaryRecordCreated: false,
   };
 
-  // 获取用户的 device_id（回退到 userId）
-  const deviceId = await getDeviceId(userId);
+  // device_id 已废弃：record 身份统一由 user_id 承载（fix-todo-device-id-residual）
   const todayStr = tzToday();
 
   // ── 1. 查找当日 chat 消息，提取有认知价值的对话 ──
@@ -58,7 +57,6 @@ export async function generateAiDiaryRecords(
 
         // 创建 ai_diary record
         const rec = await recordRepo.create({
-          device_id: deviceId,
           user_id: userId,
           status: "completed",
           source: "chat_digest",
@@ -88,7 +86,6 @@ export async function generateAiDiaryRecords(
   if (options?.compileSummary) {
     try {
       const rec = await recordRepo.create({
-        device_id: deviceId,
         user_id: userId,
         status: "completed",
         source: "system_compile",
@@ -132,17 +129,4 @@ function buildChatSummary(
   }
 
   return parts.join("\n");
-}
-
-/** 获取用户的 device_id，找不到时回退到 userId */
-async function getDeviceId(userId: string): Promise<string> {
-  try {
-    const rows = await query<{ device_id: string }>(
-      `SELECT device_id FROM record WHERE user_id = $1 LIMIT 1`,
-      [userId],
-    );
-    return rows[0]?.device_id ?? userId;
-  } catch {
-    return userId;
-  }
 }

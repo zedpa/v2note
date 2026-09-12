@@ -5,7 +5,6 @@
 import { EventEmitter } from "node:events";
 
 export interface TodoCreatedEvent {
-  deviceId: string;
   userId?: string;
   todoText: string;
   todoId: string;

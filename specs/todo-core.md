@@ -357,6 +357,7 @@ WHERE ...
 - [x] 纯 emoji / 超短文本（<= 4 字）— 不触发 classifyVoiceIntent，直接走 digest
 - [x] AI 返回空 JSON / 非 JSON — safeParseJson 返回 null，保持降级逻辑
 - [x] cleanActionPrefix 过度清洗 — 清洗后为空则 fallback 到原文
+- [x] todo/notification 身份统一 user_id — device_id FK 与 NOT NULL 已在 migration 077 移除，写入不再携带 device_id，查询/去重一律以 user_id 为键（回写自 fix-todo-device-id-residual）
 
 ---
 

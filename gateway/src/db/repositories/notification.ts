@@ -1,5 +1,8 @@
 /**
  * notification CRUD — 通知持久化
+ *
+ * device_id 已废弃：身份统一由 user_id 承载（fix-todo-device-id-residual）。
+ * 创建不再写 device_id；查询/去重一律以 user_id 为键。
  */
 
 import { query, queryOne, execute } from "../pool.js";
@@ -8,7 +11,7 @@ import { query, queryOne, execute } from "../pool.js";
 
 export interface Notification {
   id: string;
-  device_id: string;
+  device_id: string | null;
   user_id: string | null;
   type: string;
   title: string | null;
@@ -18,7 +21,6 @@ export interface Notification {
 }
 
 export interface CreateNotificationInput {
-  deviceId?: string;
   userId?: string | null;
   type: string;
   title?: string | null;
@@ -27,29 +29,12 @@ export interface CreateNotificationInput {
 
 // ── Read ──
 
-/** 按设备查询最近通知 */
-export async function findByDevice(deviceId: string, limit = 50): Promise<Notification[]> {
-  return query<Notification>(
-    `SELECT * FROM notification WHERE device_id = $1 ORDER BY created_at DESC LIMIT $2`,
-    [deviceId, limit],
-  );
-}
-
 /** 按用户查询最近通知 */
 export async function findByUser(userId: string, limit = 50): Promise<Notification[]> {
   return query<Notification>(
     `SELECT * FROM notification WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
     [userId, limit],
   );
-}
-
-/** 查询未读数量（按设备） */
-export async function countUnread(deviceId: string): Promise<number> {
-  const row = await queryOne<{ cnt: string }>(
-    `SELECT COUNT(*) as cnt FROM notification WHERE device_id = $1 AND read = false`,
-    [deviceId],
-  );
-  return parseInt(row?.cnt ?? "0", 10);
 }
 
 /** 查询未读数量（按用户，跨设备） */
@@ -61,23 +46,17 @@ export async function countUnreadByUser(userId: string): Promise<number> {
   return parseInt(row?.cnt ?? "0", 10);
 }
 
-/** 检查今天是否已发过指定类型的通知（按用户或设备去重） */
+/** 检查今天是否已发过指定类型的通知（按用户去重） */
 export async function hasTodayNotification(
   type: string,
   userId?: string | null,
-  deviceId?: string,
 ): Promise<boolean> {
-  const row = userId
-    ? await queryOne<{ cnt: string }>(
-        `SELECT COUNT(*) as cnt FROM notification
-         WHERE user_id = $1 AND type = $2 AND created_at::date = CURRENT_DATE`,
-        [userId, type],
-      )
-    : await queryOne<{ cnt: string }>(
-        `SELECT COUNT(*) as cnt FROM notification
-         WHERE device_id = $1 AND type = $2 AND created_at::date = CURRENT_DATE`,
-        [deviceId, type],
-      );
+  if (!userId) return false;
+  const row = await queryOne<{ cnt: string }>(
+    `SELECT COUNT(*) as cnt FROM notification
+     WHERE user_id = $1 AND type = $2 AND created_at::date = CURRENT_DATE`,
+    [userId, type],
+  );
   return parseInt(row?.cnt ?? "0", 10) > 0;
 }
 
@@ -86,11 +65,10 @@ export async function hasTodayNotification(
 /** 创建通知 */
 export async function create(input: CreateNotificationInput): Promise<Notification> {
   const row = await queryOne<Notification>(
-    `INSERT INTO notification (device_id, user_id, type, title, body)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO notification (user_id, type, title, body)
+     VALUES ($1, $2, $3, $4)
      RETURNING *`,
     [
-      input.deviceId ?? null,
       input.userId ?? null,
       input.type,
       input.title ?? null,
@@ -103,14 +81,6 @@ export async function create(input: CreateNotificationInput): Promise<Notificati
 /** 标记单条已读 */
 export async function markRead(id: string): Promise<void> {
   await execute(`UPDATE notification SET read = true WHERE id = $1`, [id]);
-}
-
-/** 标记设备所有通知已读 */
-export async function markAllRead(deviceId: string): Promise<void> {
-  await execute(
-    `UPDATE notification SET read = true WHERE device_id = $1 AND read = false`,
-    [deviceId],
-  );
 }
 
 /** 标记用户所有通知已读（跨设备） */
