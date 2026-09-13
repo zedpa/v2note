@@ -12,6 +12,8 @@ updated: 2026-04-11
 
 # Fix: 早晚报接入 v2 提示词架构 + 内容质量提升
 
+> ⚠️ 范围修正（2026-09-13，回写自 fix-tech-debt-cleanup）：**晚报**部分已被 commit `ec6d8e5`（精简提示词模板重构）有意取代——`generateEveningSummary` 不再调用 `buildSystemPrompt`，改为手写精简 systemContent + 只加载 Soul。本 spec 的「接入 v2 prompt 架构」约定仅对**早报**（generateMorningBriefing）仍然有效。
+
 ## 问题现象
 
 1. `generateMorningBriefing` / `generateEveningSummary` 完全绕过 v2 prompt 架构：

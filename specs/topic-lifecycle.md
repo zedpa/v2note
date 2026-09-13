@@ -377,6 +377,7 @@ GET /api/v1/goals
 - [ ] 多个 Goal 同时完成：每个独立生成回顾 Strike
 - [ ] prefers-reduced-motion：阶段间渐变动画降级为 instant
 - [ ] 前端不得再调用已废弃的 `/cognitive/clusters` 系列接口 — 主题数据源统一为 `fetchTopics`（TopicItem：wikiPageId/title/recordCount，无 keywords 字段）；@关联匹配、侧栏导航、地图均基于 Wiki Page/Topic（回写自 fix-cluster-frontend-removal）
+- [ ] 「未整理」（__inbox__）入口须在所有时间线视图可达 — PC /timeline 侧栏常驻入口（`wiki_page_id=__inbox__`），选中时不显示本地未同步草稿；已归档 record 不出现（回写自 fix-tech-debt-cleanup）
 
 ## 验收标准
 

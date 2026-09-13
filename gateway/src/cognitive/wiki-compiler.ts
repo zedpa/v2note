@@ -816,18 +816,31 @@ export async function executeInstructions(
       result.summary = `编译完成：${summaryParts.join("，")}，处理了 ${result.records_compiled} 条记录`;
     }
 
-    // Phase 8: 编译日志写入
+    // Phase 8: 编译日志写入（火后不管）
     if (result.records_compiled > 0) {
-      execute(
-        `INSERT INTO wiki_compile_log (user_id, pages_created, pages_updated, records_compiled, change_summary, duration_ms)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [userId, result.pages_created, result.pages_updated, result.records_compiled, result.summary ?? null, 0],
-      ).catch((e) => console.warn("[wiki-compiler] compile log write failed:", e));
+      // try/catch 容错而非 .catch 链，对返回非 Promise 的 mock 宽容
+      (async () => {
+        try {
+          await execute(
+            `INSERT INTO wiki_compile_log (user_id, pages_created, pages_updated, records_compiled, change_summary, duration_ms)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [userId, result.pages_created, result.pages_updated, result.records_compiled, result.summary ?? null, 0],
+          );
+        } catch (e) {
+          console.warn("[wiki-compiler] compile log write failed:", e);
+        }
+      })();
     }
 
     return result;
   } catch (err: any) {
-    await client.query("ROLLBACK").catch(() => {});
+    // ROLLBACK 自身失败必须吞掉（不掩盖原始异常）；
+    // 用 try/catch 而非 .query().catch() 链，对返回非 Promise 的 mock 宽容
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // ignore
+    }
     console.error(`[wiki-compiler] 事务执行失败，已回滚: ${err.message}`);
     throw err;
   } finally {

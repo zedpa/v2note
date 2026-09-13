@@ -10,7 +10,7 @@
 6. superseded 状态的 spec 已被合并，永远不要引用它们，使用 superseded_by 指向的文件
 -->
 
-> 最后更新：2026-06-18 | 共 119 个 spec（6 active / 6 draft / 77 completed / 31 superseded / 3 deprecated）
+> 最后更新：2026-09-13 | 共 120 个 spec（6 active / 6 draft / 78 completed / 31 superseded / 3 deprecated）
 
 ## 🔵 Active（当前有效，可直接引用和修改）
 
@@ -43,6 +43,7 @@
 
 | id | title | domain | file |
 |----|-------|--------|------|
+| fix-tech-debt-cleanup | Fix: 技术债清理 — __inbox__ 入口 / structure-panel 孤儿组件 / gateway 测试基建 | infra | fix-tech-debt-cleanup.md |
 | fix-record-metadata-column | Fix: record.metadata 列缺失致轻量分类失败 | cognitive | fix-record-metadata-column.md |
 | fix-todo-device-id-residual | Fix: todo/notification device_id 外键残留 | infra | fix-todo-device-id-residual.md |
 | fix-timeline-tags-crash | Fix: 时间线 tags 渲染对象致整页崩溃 | ui | fix-timeline-tags-crash.md |

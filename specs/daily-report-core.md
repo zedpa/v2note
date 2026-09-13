@@ -299,6 +299,7 @@ GROUP BY g.id;
 ```
 
 #### 场景 M5: 晨间简报展示目标脉搏 <!-- ✅ completed (fix-briefing-prompt-v2) -->
+> ⚠️ 范围修正（2026-09-13）：晚间总结的 prompt 架构已被 commit ec6d8e5 有意重构——不再走 buildSystemPrompt，改为手写精简 systemContent + 只加载 Soul（详见 fix-briefing-prompt-v2.md 头部标注）。本场景对晨间简报的部分仍有效。
 ```
 假设 (Given)  用户有进行中的目标及关联待办
 当   (When)   用户打开晨间简报

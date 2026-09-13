@@ -22,6 +22,9 @@ vi.mock("../db/repositories/index.js", () => ({
     claimForDigest: vi.fn(),
     unclaimDigest: vi.fn().mockResolvedValue(undefined),
     updateCompileStatus: vi.fn().mockResolvedValue(undefined),
+    // 与真实 recordRepo 接口对齐（regression: fix-tech-debt-cleanup 根因 B）：
+    // digest 管线经 @路由 / preExtract 调用 mergeMetadata 写入轻量分类结果
+    mergeMetadata: vi.fn().mockResolvedValue(undefined),
   },
   transcriptRepo: {
     findByRecordIds: vi.fn().mockResolvedValue([]),

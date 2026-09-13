@@ -492,29 +492,29 @@ describe("场景 2.1: 晚报接入 v2 prompt 架构", () => {
     );
   });
 
-  it("should_call_buildSystemPrompt_with_briefing_agent_when_generating_evening_summary", async () => {
+  // regression: fix-tech-debt-cleanup 根因 C — 晚报自 ec6d8e5 起有意手写 systemContent，
+  // 不再调用 buildSystemPrompt；改为行为断言：手写 prompt 包含 soul 段
+  it("should_include_soul_section_in_system_prompt_when_soul_available", async () => {
     mockedLoadWarmContext.mockResolvedValue({
       soul: "温暖灵魂",
-      userProfile: "设计师",
-      userAgent: "规则内容",
-      memories: ["记忆1", "记忆2"],
+      userProfile: undefined,
+      userAgent: undefined,
+      memories: [],
       rawMemories: [],
       goals: [],
-      wikiContext: ["wiki知识"],
+      wikiContext: undefined,
     });
+    // 需要今日内容，否则直接返回空报告不调 AI
+    vi.mocked(todoRepo.findCompletedByUserInRange).mockResolvedValue([
+      { id: "d1", text: "完成任务A", done: true, completed_at: new Date("2026-04-08T02:00:00Z"), created_at: "2026-04-08T00:00:00Z" },
+    ] as any);
 
     await generateEveningSummary("device-1", "user-1");
 
-    expect(mockedBuildSystemPrompt).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agent: "briefing",
-        soul: "温暖灵魂",
-        userAgent: "规则内容",
-        userProfile: "设计师",
-        memory: ["记忆1", "记忆2"],
-        wikiContext: ["wiki知识"],
-      }),
-    );
+    const systemMsg = mockedChatCompletion.mock.calls[0][0].find((m: any) => m.role === "system");
+    expect(systemMsg).toBeDefined();
+    expect(systemMsg!.content).toContain("<soul>");
+    expect(systemMsg!.content).toContain("温暖灵魂");
   });
 });
 
@@ -627,7 +627,7 @@ describe("场景 2.2: 晚报包含日记洞察", () => {
 
 // ── 场景 2.3 + 2.4: 晚报 JSON 输出格式（insight + affirmation） ──
 
-describe("场景 2.3/2.4: 晚报包含 insight 和 affirmation", () => {
+describe("场景 2.3/2.4: 晚报输出结构（ec6d8e5 重构后为 headline/accomplishments/stats）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
@@ -639,22 +639,26 @@ describe("场景 2.3/2.4: 晚报包含 insight 和 affirmation", () => {
     vi.useRealTimers();
   });
 
-  it("should_include_insight_and_affirmation_in_result", async () => {
+  // regression: fix-tech-debt-cleanup 根因 C — 晚报输出契约为 headline/accomplishments/stats，
+  // insight/affirmation 仅作向后兼容字段默认空串，不再由 AI 生成
+  it("should_return_headline_accomplishments_stats_when_ai_responds", async () => {
+    vi.mocked(todoRepo.findCompletedByUserInRange).mockResolvedValue([
+      { id: "d1", text: "完成了报告", done: true, completed_at: new Date("2026-04-08T02:00:00Z"), created_at: "2026-04-08T00:00:00Z" },
+    ] as any);
+
     mockedChatCompletion.mockResolvedValue({
       content: JSON.stringify({
-        headline: "不错的一天",
+        headline: "报告终于交了，卡了三天的那个",
         accomplishments: ["完成了报告"],
-        insight: "你今天花了很多时间在深度工作上",
-        affirmation: "每一步小的进步都在积累",
-        tomorrow_preview: ["继续写报告"],
         stats: { done: 1, new_records: 0 },
       }),
       usage: { input: 100, output: 50 },
     } as any);
 
     const result = await generateEveningSummary("device-1", "user-1");
-    expect(result!.insight).toBe("你今天花了很多时间在深度工作上");
-    expect(result!.affirmation).toBe("每一步小的进步都在积累");
+    expect(result!.headline).toBe("报告终于交了，卡了三天的那个");
+    expect(result!.accomplishments).toEqual(["完成了报告"]);
+    expect(result!.stats).toEqual({ done: 1, new_records: 0 });
   });
 
   it("should_default_insight_and_affirmation_when_ai_omits_them", async () => {
@@ -1297,7 +1301,9 @@ describe("regression: fix-briefing-stale-todos — 场景 2.1: 晚报含日记�
     vi.useRealTimers();
   });
 
-  it("should_include_diary_entry_summaries_with_time_in_user_message", async () => {
+  // regression: fix-tech-debt-cleanup 根因 C — ec6d8e5 重构后晚报 prompt 不再给日记条目
+  // 逐条加时间戳；行为断言保留：完成待办带时间、日记原文进入 user message
+  it("should_include_todo_times_and_diary_text_in_user_message", async () => {
     // 准备今日完成的待办
     vi.mocked(todoRepo.findCompletedByUserInRange).mockResolvedValue([
       { id: "d1", text: "完成任务A", done: true, completed_at: new Date("2026-04-08T02:00:00Z"), created_at: "2026-04-08T00:00:00Z" },
@@ -1334,11 +1340,10 @@ describe("regression: fix-briefing-stale-todos — 场景 2.1: 晚报含日记�
     const result = await generateEveningSummary("device-1", "user-1");
 
     const userMsg = mockedChatCompletion.mock.calls[0][0].find((m: any) => m.role === "user");
-    // 应包含日记条目的时间标记（HH:mm 格式，北京时间）
-    // r1: 2026-04-08T02:00:00Z = 北京 10:00
-    // r2: 2026-04-08T06:00:00Z = 北京 14:00
+    // 完成待办带时间标记（HH:mm 格式，北京时间）
+    // d1: 2026-04-08T02:00:00Z = 北京 10:00；d3: 2026-04-08T08:00:00Z = 北京 16:00
     expect(userMsg!.content).toContain("10:00");
-    expect(userMsg!.content).toContain("14:00");
+    expect(userMsg!.content).toContain("16:00");
     // 应包含日记文本摘要
     expect(userMsg!.content).toContain("上午开了产品会议");
     expect(userMsg!.content).toContain("下午写了两小时代码");
@@ -1346,7 +1351,6 @@ describe("regression: fix-briefing-stale-todos — 场景 2.1: 晚报含日记�
     // 结果验证
     expect(result!.stats.done).toBe(3);
     expect(result!.stats.new_records).toBe(2);
-    expect(result!.insight).toBeTruthy();
   });
 });
 
@@ -1401,29 +1405,21 @@ describe("regression: fix-briefing-stale-todos — 场景 2.3: 用户今天什�
     vi.useRealTimers();
   });
 
-  it("should_return_warm_empty_report_when_nothing_done_today", async () => {
+  // regression: fix-tech-debt-cleanup 根因 C — ec6d8e5 重构后无任何内容时直接返回空报告，
+  // 不再调用 AI 生成「温暖空报告」（避免无素材时的幻觉输出）
+  it("should_return_empty_report_without_calling_ai_when_nothing_done_today", async () => {
     vi.mocked(todoRepo.findCompletedByUserInRange).mockResolvedValue([] as any);
     vi.mocked(recordRepo.findByUser).mockResolvedValue([] as any);
     vi.mocked(recordRepo.findByUserAndDateRange).mockResolvedValue([]);
 
-    mockedChatCompletion.mockResolvedValue({
-      content: JSON.stringify({
-        headline: "今天就这样了，也挺好的",
-        accomplishments: [],
-        insight: "",
-        affirmation: "休息也是一种选择",
-        tomorrow_preview: [],
-        stats: { done: 0, new_records: 0 },
-      }),
-      usage: { input: 100, output: 50 },
-    } as any);
-
     const result = await generateEveningSummary("device-1", "user-1");
 
+    // 空报告契约：headline 空、accomplishments 空、stats 归零
+    expect(result!.headline).toBe("");
     expect(result!.accomplishments).toEqual([]);
-    expect(result!.headline).toBeTruthy();
-    // headline 不应是公文腔
-    expect(result!.headline).not.toContain("无事项完成");
+    expect(result!.stats).toEqual({ done: 0, new_records: 0 });
+    // 无内容时不调用 AI
+    expect(mockedChatCompletion).not.toHaveBeenCalled();
   });
 });
 

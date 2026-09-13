@@ -629,3 +629,14 @@
 - **回归测试**：19 个单测（hook 10 + 卡片 6 + 时间线 3）+ E2E 行为 2 转绿（行为 1-6 全绿），describe 标注 `regression: fix-timeline-capture-placeholder`
 - **教训**：①「共享组件只接了一个消费方」是实现遗漏的高发形态——spec 声称"与 XX 对齐"时必须核实每个消费面都接了；②事件契约（如 capture:created）应由数据源头（store）派发而非各调用方自行补发，否则新路径必漏；③E2E 长期红但被 serial 链掩盖（行为 3-6 did not run 不显眼），CI 应把 did not run 当失败对待。
 - **已提炼**：❌ 首次出现
+
+### [2026-09-13] [tech-debt] 技术债清理 — __inbox__ 入口 / structure-panel 孤儿组件 / gateway 37 个预存测试失败
+- **现象**：① 后端支持 `wiki_page_id=__inbox__` 但 PC 时间线侧栏无入口；② structure-panel.tsx 改占位后零引用成孤儿；③ gateway 37 个预存测试失败长期存在，污染回归信号。
+- **根因**：① fix-cluster-frontend-removal 的 spec 边界承诺未落地（审查记忆遗漏项）；② 重构后未清理调用方归零的组件；③ 四类根因：A. `.query().catch` 链对非 Promise mock 不宽容（825 行编译日志写入是首抛点，830 行 ROLLBACK 为次抛点）；B. digest.test mock 缺 mergeMetadata；C. daily-loop 晚报在 ec6d8e5 重构后不走 buildSystemPrompt，测试断言过期；D. knowledge-lifecycle 随 strike 表 DROP 改 no-op，测试仍测旧行为。
+- **修复**：timeline 侧栏加常驻「未整理」入口；删 structure-panel.tsx；A/B 改 try/catch + 补 mock；C/D 删除实现耦合断言，改行为断言或 no-op 契约守护。
+- **教训**：
+  - **断言内部协作的测试是负资产**：mock 调用断言（buildSystemPrompt 被调用）和 SQL 字符串断言在实现有意重构后全部误报失败，提供假警报并掩盖真实回归。测试写行为契约（输入→输出），不写实现细节。
+  - **「预存量失败」必须尽快清零**：37 个长期失败让全量测试失去回归防护意义（狼来了效应），且真实失败数会缓慢漂移（34→37）。
+  - **fire-and-forget 写库用 try/catch 而非 .catch 链**：`.query().catch()` 对返回非 Promise 的 mock/实现不宽容，且同步 TypeError 会绕过异步容错意图。
+- **回归测试**：app/timeline/page.test.tsx `regression: fix-tech-debt-cleanup` 5 用例；gateway 37 个失败转绿即回归防护；knowledge-lifecycle no-op 契约守护 3 用例。
+- **已提炼**：✅（「断言内部协作的测试是负资产」已写入用户记忆 feedback_prefer_e2e_tests）

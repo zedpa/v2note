@@ -183,6 +183,17 @@ export default function TimelinePage() {
           >
             全部
           </button>
+          {/* 未整理入口（regression: fix-tech-debt-cleanup）：
+              __inbox__ 为后端既有契约（records.ts 未归类过滤），
+              常驻显示避免布局跳动，命名与移动端 sidebar-drawer 对齐 */}
+          <button
+            onClick={() => setSelectedPageId('__inbox__')}
+            className={`w-full text-left px-2 py-1.5 rounded text-sm transition-colors duration-200 ease-out ${
+              selectedPageId === '__inbox__' ? 'bg-cream text-bark font-bold' : 'text-bark/70 hover:bg-sand/50'
+            }`}
+          >
+            未整理
+          </button>
           {loadingTopics ? (
             <p className="text-xs text-bark/40 px-2 py-4">加载中…</p>
           ) : (
