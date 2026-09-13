@@ -22,7 +22,8 @@ export interface VisionResult {
 export async function describeImage(imageUrl: string): Promise<VisionResult> {
   try {
     const { provider } = getProvider();
-    const model = process.env.VISION_MODEL ?? "qwen-vl-max";
+    // 与 provider.ts 的 vision 层级统一读 AI_MODEL_VISION；VISION_MODEL 仅为旧配置兼容
+    const model = process.env.AI_MODEL_VISION ?? process.env.VISION_MODEL ?? "qwen3.5-omni";
 
     // data URL: pass as base64 string directly; HTTP URL: pass as URL object
     const imageContent = imageUrl.startsWith("data:")

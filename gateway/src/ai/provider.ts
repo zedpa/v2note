@@ -10,14 +10,15 @@
  *   vision     — 图片理解
  *
  * 环境变量配置（.env）：
- *   AI_MODEL_FAST=qwen-plus
- *   AI_MODEL_AGENT=MiniMax/MiniMax-M2.5
- *   AI_MODEL_CHAT=qwen3.5-plus
- *   AI_MODEL_REPORT=qwen3.5-plus
- *   AI_MODEL_BACKGROUND=qwen3-max
- *   AI_MODEL_VISION=qwen-vl-max
- *   AI_MODEL=qwen-plus              # 兜底默认模型
+ *   AI_MODEL_FAST=qwen3.7-flash
+ *   AI_MODEL_AGENT=qwen3.7-plus
+ *   AI_MODEL_CHAT=qwen3.8-max
+ *   AI_MODEL_REPORT=qwen3.7-max
+ *   AI_MODEL_BACKGROUND=qwen3.7-flash
+ *   AI_MODEL_VISION=qwen3.5-omni      # vision.ts 也读此变量
+ *   AI_MODEL=qwen3.7-plus             # 兜底默认模型
  *   AI_TIMEOUT=60000
+ *   （qwen3-max 已于 2026-09-08 下线，勿再引用）
  */
 
 import { createOpenAI } from "@ai-sdk/openai";
