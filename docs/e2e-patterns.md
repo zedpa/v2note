@@ -335,3 +335,56 @@ function authHeaders() {
  * 运行：npx playwright test e2e/[filename].spec.ts --reporter=list
  */
 ```
+
+## 15. API 响应信封核对（断言前必做）
+
+写任何 `gw(...)` 返回值断言前，**先核对真实信封形状**，禁止臆测裸数组或 `.items`。两种核对途径：
+- 读路由的 `sendJson(res, {...})` 形状
+- 读前端消费方的泛型声明（如 `api.get<{ items: X[] }>(...)` / `.get<{ notifications: X[] }>(...)`）
+
+V2Note 已知信封（不一致是 E2E 反复红的高频原因）：
+
+| 端点 | 信封 |
+|------|------|
+| `GET /feedback/mine` | `{ items: FeedbackItem[] }` |
+| `GET /notifications` | `{ notifications: Notification[], unread_count: number }` |
+
+防御性提取范式（兼容裸数组与信封两种形态，避免再次踩坑）：
+```typescript
+const { data } = await gw("GET", "/api/v1/feedback/mine", null, authHeaders());
+const list = Array.isArray(data) ? data : (data as any)?.items ?? [];
+```
+
+## 16. 模拟外部 Webhook（必须复现真实发送方头部）
+
+E2E 模拟 GitHub Webhook 时，**必须带齐真实投递的全部头部**，只签名会被 handler 直接 ignored：
+```typescript
+async function postWebhook(body: any, secret: string) {
+  const payload = JSON.stringify(body);
+  const sig = "sha256=" + crypto.createHmac("sha256", secret).update(payload).digest("hex");
+  return gw("POST", "/api/v1/feedback/webhook", body, {
+    "X-Hub-Signature-256": sig,
+    "X-GitHub-Event": "issues",          // ⚠️ 缺这个 → handler 返回 200 ignored，状态永不回流
+    "X-GitHub-Delivery": crypto.randomUUID(),
+  });
+}
+```
+⚠️ handler 对 `event !== "issues"` 直接 `{200, status:"ignored"}`——少一个事件头，整条回流链路静默失效，且返回 200 不报错，极难排查。
+
+## 17. 异步管线下的 UI 断言（锚定确定性内容）
+
+当后端有异步分诊/编译流程会**事后改写**列表项内容时，UI 断言不要锚定会被替换的字段：
+- ❌ 锚定描述文案：列表渲染 `title ?? description.slice(0,50)`，异步分诊完成后显示 AI 生成的 `title`，描述断言失效
+- ✅ 锚定状态文案 / 按钮：`已收到` `已修复待确认` `已关闭` `处理中`、`button:has-text("已解决")` —— 这些由状态机决定，不随异步内容漂移
+
+```typescript
+// 用状态文案锚定，消除分诊时序依赖
+await expect(page.getByText("已收到").first()).toBeVisible({ timeout: 10000 });
+await expect(page.locator('button:has-text("已解决")').first()).toBeVisible();
+```
+
+## 18. 诊断脚本必须精确镜像测试
+
+排查 E2E 失败写独立诊断脚本时，**请求构造必须与被测代码逐字一致**（同 URL、同 body、同头部）。
+- 反例：诊断脚本设了 `X-GitHub-Event` 头一路成功，而测试漏设一直失败——诊断"通过"反而把排查引向错误方向。
+- 正解：直接复制测试里的 helper，或让诊断脚本 import 测试的同一 helper。诊断与被测不一致 = 无效诊断。

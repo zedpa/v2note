@@ -27,6 +27,7 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { SwipeBack } from "@/shared/components/swipe-back";
 import { IMBindingManager } from "./im-binding-manager";
+import { FeedbackSheet } from "@/features/feedback/feedback-sheet";
 import schema from "../lib/settings-schema.json";
 
 interface SettingsEditorProps {
@@ -37,6 +38,8 @@ interface SettingsEditorProps {
 export function SettingsEditor({ onClose, onThemeChange }: SettingsEditorProps) {
   const [settings, setSettings] = useState<LocalSettings | null>(null);
   const [loading, setLoading] = useState(true);
+  // 意见反馈抽屉（spec: feedback-loop.md 场景 1.2 — 入口从首页浮动按钮迁移到设置页）
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -148,6 +151,21 @@ export function SettingsEditor({ onClose, onThemeChange }: SettingsEditorProps) 
             <IMBindingManager />
           </div>
 
+          {/* 意见反馈入口 */}
+          <div className="mb-6">
+            <h3 className="text-xs font-semibold text-muted-foreground uppercase mb-3">
+              帮助与反馈
+            </h3>
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              className="w-full flex items-center justify-between p-3 rounded-xl bg-card border border-border/50 text-left"
+            >
+              <span className="text-sm text-foreground">意见反馈</span>
+              <span className="text-xs text-muted-foreground">提交问题 / 查看进度</span>
+            </button>
+          </div>
+
           {schema.sections.map((section) => (
             <div key={section.key} className="mb-6">
               <h3 className="text-xs font-semibold text-muted-foreground uppercase mb-3">
@@ -222,6 +240,8 @@ export function SettingsEditor({ onClose, onThemeChange }: SettingsEditorProps) 
           ))}
 
         </div>
+
+        <FeedbackSheet open={feedbackOpen} onOpenChange={setFeedbackOpen} />
       </div>
     </SwipeBack>
   );

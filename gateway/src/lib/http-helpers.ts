@@ -17,6 +17,16 @@ export function readBody<T = any>(req: IncomingMessage): Promise<T> {
   });
 }
 
+/** Read the request body as raw string（webhook 签名校验需要原始报文） */
+export function readRawBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => resolve(body));
+    req.on("error", reject);
+  });
+}
+
 /** Send a JSON response */
 export function sendJson(res: ServerResponse, data: any, status = 200): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });

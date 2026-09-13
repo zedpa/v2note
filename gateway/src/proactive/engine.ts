@@ -85,6 +85,19 @@ export class ProactiveEngine {
   }
 
   /**
+   * 向在线用户推送任意消息（如 feedback_fixed 回访通知）。
+   * 用户不在线/连接已关闭时返回 false（调用方负责离线兜底，如通知中心拉取）。
+   */
+  sendToUser(userId: string, msg: unknown): boolean {
+    const device = this.devices.get(userId);
+    if (device && device.ws.readyState === WebSocket.OPEN) {
+      device.ws.send(JSON.stringify(msg));
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Start the engine. Tries BullMQ first, falls back to setInterval.
    */
   async start(): Promise<void> {

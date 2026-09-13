@@ -50,6 +50,16 @@ export function useProactiveNudge(opts?: {
           fabNotify.info(msg.payload.text);
           break;
         }
+
+        // 回访等通用通知推送（B1：写库之外的实时通道，通知中心经 v2note:notification 接收）
+        case "notification.push": {
+          const { type, title, body } = (msg as any).payload;
+          window.dispatchEvent(
+            new CustomEvent("v2note:notification", { detail: { type, title, body } }),
+          );
+          fabNotify.info(title);
+          break;
+        }
       }
     });
 

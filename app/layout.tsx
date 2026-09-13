@@ -7,7 +7,6 @@ import { ViewportHeightManager } from "@/components/layout/viewport-height-manag
 import { SyncBootstrap } from "@/components/layout/sync-bootstrap";
 import { SyncStatusBanner } from "@/components/layout/sync-status-banner";
 import { SentryInit } from "@/components/sentry-init";
-import { FeedbackButton } from "@/features/feedback/feedback-button";
 import "./fonts"; // @fontsource 本地字体（离线可用，无 CDN 依赖）
 import "./globals.css";
 
@@ -44,7 +43,6 @@ export default function RootLayout({
           <SyncBootstrap />
           <SyncStatusBanner />
           {children}
-          <FeedbackButton />
           <Toaster position="bottom-center" />
         </ThemeProvider>
       </body>

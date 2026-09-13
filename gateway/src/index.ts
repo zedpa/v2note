@@ -52,6 +52,8 @@ import { registerEventRoutes } from "./routes/events.js";
 import { registerTestHelperRoutes } from "./routes/test-helpers.js";
 import { registerIMRoutes } from "./routes/im.js";
 import { startStaleRecordSweeper } from "./jobs/sweep-stale-records.js";
+import { startFeedbackAutoCloseJob } from "./jobs/feedback-auto-close.js";
+import { warnIfInsecureDefaults } from "./handlers/feedback-loop.js";
 import { getProactiveEngine } from "./proactive/engine.js";
 import { verifyAccessToken } from "./auth/jwt.js";
 
@@ -170,6 +172,12 @@ registerTestHelperRoutes(router);
 // 僵尸 record 周期性清扫（spec: fix-oss-image-traffic-storm.md 场景 3）
 // 多 worker 下每个 worker 都会跑这个 cron；单条 SQL UPDATE 由 PG 行锁保证幂等
 startStaleRecordSweeper();
+
+// 反馈超时自动关闭（spec: feedback-loop.md 场景 3.3）：awaiting_confirm 超 14 天 → closed(timeout)
+startFeedbackAutoCloseJob();
+
+// 反馈闭环安全配置告警（非 production 缺 secret/token 时使用 e2e 默认值）
+warnIfInsecureDefaults();
 
 // ── HTTP Server ──
 

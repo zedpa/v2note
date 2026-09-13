@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { generateStructured, type ChatMessage } from "../ai/provider.js";
-import { getEmbedding, cosineSimilarity } from "../memory/embeddings.js";
+import { getEmbedding } from "../memory/embeddings.js";
 
 // ── Schema ──
 
@@ -123,54 +123,50 @@ function buildUserMessage(input: TriageInput): string {
   return parts.join("\n");
 }
 
-// ── 去重检测（基于嵌入向量相似度） ──
+// ── 去重检测（全局 DB 查询：feedback.title_embedding 相似度，最近 100 条） ──
+// spec: feedback-loop.md 场景 1.3 — 内存缓存废弃（重启即丢 + number=0 占位缺陷），
+// 改为以 feedback 表为事实来源的全局比对，重启后仍生效。
 
-interface RecentIssue {
-  title: string;
-  number: number;
-  embedding?: number[];
-}
+import { findSimilarByEmbedding } from "../db/repositories/feedback.js";
 
-// 内存缓存最近的 Issue 嵌入（简单实现，重启后清空）
-const recentIssueCache: RecentIssue[] = [];
-const MAX_CACHE_SIZE = 100;
 const DUPLICATE_THRESHOLD = 0.85;
 
-/**
- * 检查新 Issue 是否与最近的 Issue 重复
- * @returns 重复的 Issue number，或 null
- */
-export async function checkDuplicate(title: string): Promise<{ isDuplicate: boolean; similarIssue?: number }> {
-  try {
-    const embedding = await getEmbedding(title);
-
-    for (const cached of recentIssueCache) {
-      if (!cached.embedding) continue;
-      const similarity = cosineSimilarity(embedding, cached.embedding);
-      if (similarity > DUPLICATE_THRESHOLD) {
-        return { isDuplicate: true, similarIssue: cached.number };
-      }
-    }
-
-    // 缓存当前 Issue 的嵌入
-    if (recentIssueCache.length >= MAX_CACHE_SIZE) {
-      recentIssueCache.shift();
-    }
-    recentIssueCache.push({ title, number: 0, embedding });
-
-    return { isDuplicate: false };
-  } catch {
-    // 嵌入服务不可用时跳过去重
-    return { isDuplicate: false };
-  }
+export interface DuplicateCheckResult {
+  isDuplicate: boolean;
+  /** 命中重复的已有关联 issue number（无则为 null） */
+  similarIssue?: number | null;
+  /** 命中重复的原始反馈 id（用于 duplicate_of 落库） */
+  similarFeedbackId?: string;
+  /** 本次标题的嵌入向量（供调用方落库；嵌入服务不可用时为 null） */
+  embedding: number[] | null;
 }
 
 /**
- * 注册已创建的 Issue（更新缓存中的 number）
+ * 检查新反馈是否与近期已有反馈重复（全局范围，不限当前用户）。
+ * 嵌入/DB 不可用时跳过去重，不阻塞提交。
  */
-export function registerCreatedIssue(title: string, number: number): void {
-  const cached = recentIssueCache.find((i) => i.title === title);
-  if (cached) {
-    cached.number = number;
+export async function checkDuplicate(title: string): Promise<DuplicateCheckResult> {
+  let embedding: number[];
+  try {
+    embedding = await getEmbedding(title);
+  } catch {
+    // 嵌入服务不可用时跳过去重
+    return { isDuplicate: false, embedding: null };
   }
+
+  try {
+    const match = await findSimilarByEmbedding(embedding);
+    if (match && match.similarity >= DUPLICATE_THRESHOLD) {
+      return {
+        isDuplicate: true,
+        similarIssue: match.github_issue,
+        similarFeedbackId: match.id,
+        embedding,
+      };
+    }
+  } catch (err: any) {
+    console.warn(`[triage] dedup query failed: ${err?.message ?? err}`);
+  }
+
+  return { isDuplicate: false, embedding };
 }

@@ -640,3 +640,27 @@
   - **fire-and-forget 写库用 try/catch 而非 .catch 链**：`.query().catch()` 对返回非 Promise 的 mock/实现不宽容，且同步 TypeError 会绕过异步容错意图。
 - **回归测试**：app/timeline/page.test.tsx `regression: fix-tech-debt-cleanup` 5 用例；gateway 37 个失败转绿即回归防护；knowledge-lifecycle no-op 契约守护 3 用例。
 - **已提炼**：✅（「断言内部协作的测试是负资产」已写入用户记忆 feedback_prefer_e2e_tests）
+
+### [2026-09-14] [bug] 反馈落库静默失败 — feedback.user_id 外键误指 auth.users（feedback-loop Phase 1）
+- **现象**：E2E 行为 1 长期红——提交反馈后「感谢反馈」toast 正常出现，但「我的反馈」列表始终显示「还没有提交过反馈」。直接调 API 复现：POST /feedback 返回 200，GET /feedback/mine 返回空 items。
+- **根因**：migration 078 的 `feedback.user_id` 外键写成 `REFERENCES auth.users(id)`，但本项目 gateway 自有鉴权体系把用户存在 `app_user` 表（migration 014），全仓其余所有表均引用 `app_user(id)`。注册用户的 id 不在 auth.users 中 → INSERT 违反外键约束（23503）→ 被路由 try/catch 吞掉（设计上落库失败也不打击反馈意愿，仍返回成功）→ 用户看到成功提示但数据从未持久化。
+- **修复**：①migration 078 外键改为 `REFERENCES app_user(id) ON DELETE CASCADE`；②对已应用的开发库执行纠正 ALTER（DROP CONSTRAINT feedback_user_id_fkey + ADD 指向 app_user）。
+- **回归测试**：E2E feedback-loop 行为 1（提交反馈 → 我的反馈列表显示「已收到」）即回归防护——该测试正是捕获此 bug 的探针，describe 标注 `regression: feedback-loop`。
+- **教训**：①「身份体系迁移必须覆盖全链路」陷阱的 DB Schema 层再现——新表外键必须核实指向本项目实际用户表（app_user），不能想当然写 auth.users（Supabase 默认）；②「容错吞异常」设计（落库失败仍返回成功）会掩盖数据层 bug，必须配合 E2E 真实库验证才能暴露，纯 mock 单测无法捕获外键约束问题；③新增 migration 前应 grep 既有表的外键引用范式（`REFERENCES app_user`）保持一致。
+- **已提炼**：❌ 首次出现
+
+### [2026-09-14] [bug] 反馈闭环 E2E 调试 — webhook 事件头缺失 + 异步分诊竞态 + 信封臆测（feedback-loop Phase 4）
+- **现象**：feedback-loop E2E 行为 2/3 反复红。逐层定位出 4 个独立问题（前 3 个为 E2E 测试自身缺陷，第 4 个为实现潜在竞态）。
+- **根因 + 修复**：
+  1. **[实现·主因之外] webhook 事件头缺失**：E2E 的 `postWebhook` 只发了 `X-Hub-Signature-256`，漏发 `X-GitHub-Event: issues`。handler 对 `event !== "issues"` 直接返回 200 ignored → 状态从不回流 → 发布登记匹配不到 → 漏发回访通知。修复：postWebhook 补 `X-GitHub-Event: issues` 头（GitHub 真实投递必带）。
+  2. **[实现·潜在竞态] markDuplicate 无状态守卫 + 覆盖 github_issue**：异步分诊（processFeedbackAsync）与 E2E 的 link-issue/webhook/release 并发操作同一行。markDuplicate 原无守卫，会在反馈已推进后把状态打回 duplicate，并覆盖 link-issue 设的 github_issue。修复：加 `AND status='received'` 守卫（已推进不回退）+ `github_issue=COALESCE(github_issue,$3)`（不覆盖已关联 issue）。
+  3. **[E2E] 响应信封臆测**：测试假设 `/feedback/mine` 与 `/notifications` 返回裸数组或 `.items`，实际分别是 `{items}` 与 `{notifications,unread_count}`。修复：按前端消费方（feedback-sheet/use-notifications）核对真实信封后改正。
+  4. **[E2E] 冷启动遮罩 + 描述断言脆弱**：①凌晨「每日回顾」弹窗（fixed inset-0 z-50）拦截侧边栏点击 → 补 dismissOverlays；②列表渲染 `title ?? description`，异步分诊完成后显示 AI 标题而非描述 → 断言从「描述文案」改为「状态文案」（已收到/已修复待确认/已关闭/处理中），消除分诊时序依赖。
+- **回归测试**：feedback-loop E2E 5 步连续两次全绿即回归防护。
+- **教训**：
+  - **诊断脚本必须精确镜像测试**：我的诊断脚本设了 `X-GitHub-Event` 头故一路成功，测试没设故一直失败——诊断与被测对象不一致会严重误导排查方向。
+  - **E2E 模拟外部 webhook 必须复现真实发送方的全部头部**（GitHub: X-GitHub-Event + X-Hub-Signature-256 + X-GitHub-Delivery），不能只签名。
+  - **写 E2E API 断言前先核对响应信封**：读路由的 `sendJson` 形状或前端消费方，禁止臆测 `.items`/裸数组。
+  - **异步管线与测试的并发操作是竞态高发区**：状态机迁移函数应带状态守卫（幂等 + 不回退），写库避免无条件覆盖已有字段。
+  - **UI 断言优先锚定确定性内容**（状态文案/按钮），避免锚定会被异步流程替换的内容（描述→AI 标题）。
+- **已提炼**：❌ 首次出现

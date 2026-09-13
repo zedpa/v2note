@@ -36,6 +36,7 @@ const GoalDetailOverlay = dynamic(() => import('@/features/goals/components/goal
 const ProjectDetailOverlay = dynamic(() => import('@/features/goals/components/project-detail-overlay').then(m => ({ default: m.ProjectDetailOverlay })));
 const GoalList = dynamic(() => import('@/features/goals/components/goal-list').then(m => ({ default: m.GoalList })));
 const NotificationCenter = dynamic(() => import('@/features/notifications/components/notification-center').then(m => ({ default: m.NotificationCenter })));
+const FeedbackSheet = dynamic(() => import('@/features/feedback/feedback-sheet').then(m => ({ default: m.FeedbackSheet })));
 import { getGatewayClient, type GatewayResponse } from "@/features/chat/lib/gateway-client";
 import { createTodo, updateTodo, deleteTodo } from "@/shared/lib/api/todos";
 import { getSettings, setCurrentUserId } from "@/shared/lib/local-config";
@@ -81,6 +82,7 @@ type OverlayName =
   | "goal-detail"
   | "project-detail"
   | "notifications"
+  | "feedback"
   | null;
 
 export default function Page() {
@@ -736,6 +738,10 @@ export default function Page() {
       case "cognitive_alert":
         setActiveOverlay(null);
         break;
+      case "feedback_fixed":
+        // 回访通知点击 → 「我的反馈」列表（确认按钮在列表条目上）
+        setActiveOverlay("feedback");
+        break;
     }
   }, []);
 
@@ -1092,6 +1098,15 @@ export default function Page() {
           <NotificationCenter
             onClose={closeOverlay}
             onNavigate={handleNotificationNavigate}
+          />
+        </OverlayTransition>
+      ) : activeOverlay === "feedback" ? (
+        <OverlayTransition motionKey="feedback">
+          {/* 通知点击直达「我的反馈」列表（spec: feedback-loop.md） */}
+          <FeedbackSheet
+            open={true}
+            onOpenChange={(open) => { if (!open) closeOverlay(); }}
+            initialView="list"
           />
         </OverlayTransition>
       ) : activeOverlay === "goals" ? (

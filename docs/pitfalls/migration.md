@@ -28,3 +28,13 @@
 遗漏任一层会在不同时机爆炸。
 
 来源：2026-04-13 fix-device-id-cleanup
+
+## 新表外键必须指向 app_user，不是 auth.users
+
+本项目使用 gateway 自有鉴权体系，用户存在 **`app_user`** 表（migration 014），**不是** Supabase 默认的 `auth.users`。全仓所有用户级表的外键均为 `REFERENCES app_user(id)`。
+
+- 新建带 `user_id` 的表时，外键必须写 `REFERENCES app_user(id)`，不能想当然写 `auth.users(id)`
+- 写错的症状极具迷惑性：注册用户的 id 不在 auth.users 中 → INSERT 违反外键约束（23503）；若路由用 try/catch 容错吞异常（如反馈落库失败仍返回成功），则前端看到成功提示但数据从未持久化，纯 mock 单测无法捕获，只有 E2E 真实库验证能暴露
+- 新增 migration 前先 grep 既有范式：`grep -rn "REFERENCES app_user" supabase/migrations/`
+
+来源：2026-09-14 feedback-loop（migration 078 外键误指 auth.users 致反馈静默丢失）

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Sun, Target, Moon, Phone, Zap } from "lucide-react";
+import { ArrowLeft, Sun, Target, Moon, Phone, Zap, MessageSquareHeart, Bell } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useNotifications, type AppNotification } from "../hooks/use-notifications";
 
@@ -9,10 +9,10 @@ interface NotificationCenterProps {
   onNavigate?: (type: AppNotification["type"]) => void;
 }
 
-const TYPE_CONFIG: Record<
-  AppNotification["type"],
-  { icon: React.ReactNode; label: string }
-> = {
+// 未知类型的兜底配置（新 type 未同步时降级渲染，不得白屏）
+const FALLBACK_CONFIG = { icon: <Bell size={16} />, label: "通知" };
+
+const TYPE_CONFIG: Record<string, { icon: React.ReactNode; label: string }> = {
   morning_briefing: {
     icon: <Sun size={16} className="text-dawn" />,
     label: "晨间简报已生成",
@@ -32,6 +32,10 @@ const TYPE_CONFIG: Record<
   cognitive_alert: {
     icon: <Zap size={16} className="text-maple" />,
     label: "认知发现",
+  },
+  feedback_fixed: {
+    icon: <MessageSquareHeart size={16} className="text-deer" />,
+    label: "反馈回访",
   },
 };
 
@@ -78,7 +82,7 @@ export function NotificationCenter({ onClose, onNavigate }: NotificationCenterPr
         ) : (
           <div className="space-y-2 pt-2">
             {notifications.map((item) => {
-              const config = TYPE_CONFIG[item.type];
+              const config = TYPE_CONFIG[item.type] ?? FALLBACK_CONFIG;
               const timeStr = formatTimeAgo(item.timestamp);
 
               return (

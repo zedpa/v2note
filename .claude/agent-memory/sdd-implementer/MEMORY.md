@@ -1,1 +1,2 @@
 - [device_id todo 残留](project_device_id_residuals.md) — fix-todo-device-id-residual 之外仍写 device_id 到 todo 表的点（createGoalAsTodo/工具定义）
+- [根目录跑 gateway 测试](run_gateway_tests.md) — cwd 每次 Bash 重置；用 `--root gateway --config vitest.config.ts`；todos-f3-sync 有已知 flaky

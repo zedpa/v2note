@@ -72,18 +72,62 @@ export async function addIssueComment(issueNumber: number, body: string): Promis
 
   const url = `https://api.github.com/repos/${repo}/issues/${issueNumber}/comments`;
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github.v3+json",
-      "Content-Type": "application/json",
-      "User-Agent": "v2note-gateway",
-    },
-    body: JSON.stringify({ body }),
-  });
+  // 评论失败不阻塞主流程（与 patchIssueState 风格对齐）
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github.v3+json",
+        "Content-Type": "application/json",
+        "User-Agent": "v2note-gateway",
+      },
+      body: JSON.stringify({ body }),
+    });
 
-  if (!response.ok) {
-    console.error(`[github] Failed to add comment to #${issueNumber}: ${response.status}`);
+    if (!response.ok) {
+      console.error(`[github] Failed to add comment to #${issueNumber}: ${response.status}`);
+    }
+  } catch (err: any) {
+    console.error(`[github] add comment to #${issueNumber} error: ${err.message}`);
   }
+}
+
+/** 更新 Issue 开关状态（token 未配置时 no-op） */
+async function patchIssueState(issueNumber: number, state: "open" | "closed"): Promise<void> {
+  const token = process.env.GITHUB_TOKEN;
+  const repo = process.env.GITHUB_REPO ?? "gf-pldi/v2note";
+
+  if (!token) return;
+
+  const url = `https://api.github.com/repos/${repo}/issues/${issueNumber}`;
+
+  try {
+    const response = await fetch(url, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github.v3+json",
+        "Content-Type": "application/json",
+        "User-Agent": "v2note-gateway",
+      },
+      body: JSON.stringify({ state }),
+    });
+
+    if (!response.ok) {
+      console.error(`[github] Failed to set issue #${issueNumber} state=${state}: ${response.status}`);
+    }
+  } catch (err: any) {
+    console.error(`[github] patch issue #${issueNumber} error: ${err.message}`);
+  }
+}
+
+/** 关闭 Issue（场景 3.1：用户确认已修复） */
+export async function closeIssue(issueNumber: number): Promise<void> {
+  await patchIssueState(issueNumber, "closed");
+}
+
+/** 重新打开 Issue（场景 3.2：用户反馈未解决） */
+export async function reopenIssue(issueNumber: number): Promise<void> {
+  await patchIssueState(issueNumber, "open");
 }
