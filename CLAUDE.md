@@ -181,6 +181,8 @@ v2note/
 - [流程] Phase 1b spec 审查必须前台等待结果，禁止后台化与实现并行
 - [E2E] 所有 E2E 测试必须由 `e2e-writer` Agent 编写，该 Agent 内置 V2Note 冷启动/鉴权/导航模式，避免主 Agent 每次新上下文重复试错
 - [E2E] 冷启动必须处理三步：登录 → onboarding 跳过 → first-run 遮罩关闭；或用 Gateway API 注册 + token 注入绕过全部 UI 流程
+- [环境] 启动 dev server / 跑 E2E 前，先清理端口占用再起新实例：`Get-NetTCPConnection -LocalPort 3000,3001` 查占用 → `taskkill /F /T /PID <主进程>` 杀旧实例**进程树**（gateway 是 cluster，必须杀主进程，否则它会把 worker 反复重启）。多实例抢同一端口会触发 `EADDRINUSE` 崩溃循环（worker died→restarting 刷屏），且先绑端口的实例静默存活、后起的崩溃，极难定位。
+- [流程] 关键长任务（全量 E2E / dev server）除依赖 harness task notification 外，**另设独立 Monitor 兜底完成通知**：Windows 下 harness kill 后台 bash 任务时，孙进程（next-server / gateway-primary / playwright）常存活为孤儿，task 标记 killed 但进程仍在跑，完成通知就此丢失。兜底方式：Monitor 轮询关键 PID 退出（`tasklist //FI "PID eq <pid>"`）或日志完成标记，退出即推送末尾摘要。
 
 新发现的通用规则（跨域、流程类）追加到此处；领域陷阱追加到 `docs/pitfalls/` 对应文件。
 

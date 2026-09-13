@@ -664,3 +664,9 @@
   - **异步管线与测试的并发操作是竞态高发区**：状态机迁移函数应带状态守卫（幂等 + 不回退），写库避免无条件覆盖已有字段。
   - **UI 断言优先锚定确定性内容**（状态文案/按钮），避免锚定会被异步流程替换的内容（描述→AI 标题）。
 - **已提炼**：❌ 首次出现
+
+### [2026-09-14] [流程改进] dev server 多实例端口冲突 + 后台任务孤儿化丢失完成通知
+- **现象**：跑全量 E2E 期间，用户可见窗口的 gateway 陷入 `EADDRINUSE 0.0.0.0:3001` 崩溃循环（`Worker NNNN died (code=1), restarting` 刷屏）；抢修重启后，harness 把 3 个后台任务（gateway/前端/E2E）标记为 killed，但服务器与 playwright 进程仍存活、E2E 仍在跑，完成通知就此丢失，只能靠独立 Monitor 兜底才得知 E2E 已结束。
+- **根因**：① 调试过程中累积了 3 个独立 gateway 实例同时抢 3001——先绑端口的 cluster 主进程静默存活，后起的 worker 反复 `EADDRINUSE` 崩溃重启；② Windows 下 harness kill 后台 bash 任务时只终止了 npm/npx wrapper，孙进程（next-server / gateway cluster 主 / playwright）未被 cascade，成孤儿继续运行，task notification 与实际进程状态脱节。
+- **改进**：① 启动 dev server / 跑 E2E 前先 `Get-NetTCPConnection -LocalPort 3000,3001` 查占用，`taskkill /F /T /PID <主进程>` 杀旧实例**进程树**（gateway 是 cluster，必须杀主进程，否则它会重启 worker）再起新实例；② 关键长任务除 task notification 外**另设独立 Monitor 兜底**——轮询关键 PID 退出（`tasklist //FI "PID eq <pid>"`）或日志完成标记，退出即推送末尾摘要，避免盲等孤儿进程。
+- **已提炼**：✅ 写入 CLAUDE.md 已知陷阱（[环境] 端口清理 + [流程] Monitor 兜底）
