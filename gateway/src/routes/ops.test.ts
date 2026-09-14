@@ -28,6 +28,10 @@ vi.mock("../db/repositories/ops.js", () => ({
   getUsageMetrics: vi.fn(),
 }));
 
+vi.mock("../jobs/sweep-stale-records.js", () => ({
+  sweepStaleRecords: vi.fn(),
+}));
+
 vi.mock("../lib/sentry.js", () => ({
   captureException: vi.fn(),
 }));
@@ -40,6 +44,7 @@ import {
   listRecentReleases,
   getUsageMetrics,
 } from "../db/repositories/ops.js";
+import { sweepStaleRecords } from "../jobs/sweep-stale-records.js";
 import { registerOpsRoutes } from "./ops.js";
 
 // ── 捕获注册的 handler ──
@@ -49,7 +54,7 @@ const handlers = new Map<string, Handler>();
 
 const fakeRouter = {
   get: vi.fn((path: string, h: Handler) => handlers.set(`GET ${path}`, h)),
-  post: vi.fn(),
+  post: vi.fn((path: string, h: Handler) => handlers.set(`POST ${path}`, h)),
   patch: vi.fn(),
   put: vi.fn(),
   delete: vi.fn(),
@@ -133,6 +138,7 @@ beforeEach(() => {
   for (const fn of [
     checkInternalToken, verifyAccessToken,
     getFeedbackOverview, listRecentReleases, getUsageMetrics,
+    sweepStaleRecords,
   ]) {
     (fn as ReturnType<typeof vi.fn>).mockReset();
   }
@@ -327,6 +333,62 @@ describe("GET /api/v1/ops/overview 聚合输出", () => {
     vi.mocked(getUsageMetrics).mockResolvedValue(makeMetrics());
 
     await handlers.get("GET /api/v1/ops/overview")!(adminReq, {} as any, {}, {});
+
+    expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.any(String), 500);
+    expect(sendJson).not.toHaveBeenCalled();
+  });
+});
+
+// ── POST /api/v1/ops/sweep-stale — fix-processing-stuck 场景 3.1/3.2 ──
+
+describe("POST /api/v1/ops/sweep-stale [regression: fix-processing-stuck]", () => {
+  // 场景 3.2：无凭证 → 401
+  it("should_return_401_when_no_credentials", async () => {
+    vi.mocked(checkInternalToken).mockReturnValue(false);
+
+    await handlers.get("POST /api/v1/ops/sweep-stale")!({ headers: {} } as any, {} as any, {}, {});
+
+    expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.any(String), 401);
+    expect(sendJson).not.toHaveBeenCalled();
+    expect(sweepStaleRecords).not.toHaveBeenCalled();
+  });
+
+  // 权限分层：普通用户 JWT → 403
+  it("should_return_403_when_user_is_not_admin", async () => {
+    vi.mocked(checkInternalToken).mockReturnValue(false);
+    vi.mocked(verifyAccessToken).mockReturnValue({ userId: "normal-user" });
+
+    await handlers.get("POST /api/v1/ops/sweep-stale")!(adminReq, {} as any, {}, {});
+
+    expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.any(String), 403);
+    expect(sendJson).not.toHaveBeenCalled();
+    expect(sweepStaleRecords).not.toHaveBeenCalled();
+  });
+
+  // 场景 3.1：internal token → 立即执行清扫并返回 swept 数量
+  it("should_sweep_and_return_swept_count_when_internal_token_valid", async () => {
+    vi.mocked(checkInternalToken).mockReturnValue(true);
+    vi.mocked(sweepStaleRecords).mockResolvedValue({ swept: 3 });
+
+    await handlers.get("POST /api/v1/ops/sweep-stale")!(
+      { headers: { authorization: "Bearer e2e-internal-token" } } as any, {} as any, {}, {},
+    );
+
+    expect(sweepStaleRecords).toHaveBeenCalledTimes(1);
+    expect(sendError).not.toHaveBeenCalled();
+    expect(sendJson).toHaveBeenCalledWith(expect.anything(), { swept: 3 });
+    // 内部 token 路径不应触达 JWT 校验
+    expect(verifyAccessToken).not.toHaveBeenCalled();
+  });
+
+  // 边界：清扫执行失败 → 500，不返回半成品数据
+  it("should_return_500_when_sweep_fails", async () => {
+    vi.mocked(checkInternalToken).mockReturnValue(true);
+    vi.mocked(sweepStaleRecords).mockRejectedValue(new Error("db down"));
+
+    await handlers.get("POST /api/v1/ops/sweep-stale")!(
+      { headers: { authorization: "Bearer e2e-internal-token" } } as any, {} as any, {}, {},
+    );
 
     expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.any(String), 500);
     expect(sendJson).not.toHaveBeenCalled();

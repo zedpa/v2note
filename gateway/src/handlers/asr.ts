@@ -764,7 +764,20 @@ function pcmToWavFromBuffer(pcmData: Buffer): Buffer {
 /**
  * Transcribe a WAV audio buffer via Python DashScope SDK subprocess.
  * Pipes WAV data to stdin, reads JSON result from stdout.
+ *
+ * fix-processing-stuck 场景 1.1：Python 进程挂起（网络停滞/机器休眠）时
+ * Promise 永不 settle → record 永远卡在 processing。
+ * 默认 120s 超时（env ASR_TRANSCRIBE_TIMEOUT_MS 可调），超时 kill 子进程并 reject，
+ * 由 retry-audio 的 catch 把 status 回滚为 pending_retry。
  */
+/** 默认 ASR 文件识别超时：120 秒 */
+const DEFAULT_ASR_TRANSCRIBE_TIMEOUT_MS = 120_000;
+
+function getAsrTranscribeTimeoutMs(): number {
+  const env = Number(process.env.ASR_TRANSCRIBE_TIMEOUT_MS);
+  return Number.isFinite(env) && env > 0 ? env : DEFAULT_ASR_TRANSCRIBE_TIMEOUT_MS;
+}
+
 export async function transcribeAudioFile(wavBuffer: Buffer, vocabularyId?: string): Promise<string> {
   const apiKey = process.env.DASHSCOPE_API_KEY;
   if (!apiKey) throw new Error("Missing DASHSCOPE_API_KEY");
@@ -786,14 +799,32 @@ export async function transcribeAudioFile(wavBuffer: Buffer, vocabularyId?: stri
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
 
+    // settled 标志：超时 kill 后 python 的 close 事件仍会触发，
+    // 已 settle 的 Promise 二次回调必须无害（不再 reject/resolve/clearTimeout）
+    let settled = false;
+    const timeoutMs = getAsrTranscribeTimeoutMs();
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      console.error(`[asr] transcribe timeout after ${timeoutMs}ms, killing python process`);
+      try { py.kill("SIGKILL"); } catch {}
+      reject(new Error("ASR transcribe timeout"));
+    }, timeoutMs);
+
     py.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
     py.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
     py.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       reject(new Error(`Failed to spawn Python ASR process: ${err.message}`));
     });
 
     py.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       const stdout = Buffer.concat(stdoutChunks).toString("utf-8").trim();
       const stderr = Buffer.concat(stderrChunks).toString("utf-8").trim();
 

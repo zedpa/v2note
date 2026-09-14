@@ -260,6 +260,23 @@ App 启动时除了恢复 pending_retry 条目外，还需要主动探测 HTTP �
 并且 (And)    capture 推送成功后 capture:synced 事件触发立即刷新
 ```
 
+#### 场景 1.6.5: ASR 文件转写超时回滚可重试 <!-- ✅ completed (fix-processing-stuck) -->
+```
+假设 (Given)  一条录音通过 retry-audio 进入处理（status=processing）
+当   (When)   Python ASR 进程超过 120s 未返回
+那么 (Then)   子进程被杀死且转写 reject 超时错误
+并且 (And)    record status 回滚为 pending_retry，前端卡片显示「录音未处理」+ 重试
+```
+
+#### 场景 1.6.6: processing 僵尸分流清扫 <!-- ✅ completed (fix-processing-stuck) -->
+```
+假设 (Given)  一条 record 处于 processing 且 updated_at 超过 10 分钟未变
+当   (When)   僵尸清扫任务执行
+那么 (Then)   无 transcript 的置为 pending_retry（可重试恢复）
+并且 (And)    有 transcript 的置为 failed（内容已可见）
+并且 (And)    uploading 僵尸仍按 30 分钟阈值置 failed（不变）
+```
+
 ---
 
 ## Part 2: 连接保护加固

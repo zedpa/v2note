@@ -16,6 +16,7 @@ import {
   listRecentReleases,
   getUsageMetrics,
 } from "../db/repositories/ops.js";
+import { sweepStaleRecords } from "../jobs/sweep-stale-records.js";
 import { captureException } from "../lib/sentry.js";
 
 interface AccessDenial {
@@ -107,6 +108,28 @@ export function registerOpsRoutes(router: Router) {
     } catch (err: any) {
       // 场景 5.2 服务端侧：聚合失败 → 500，不返回半成品数据
       console.error("[ops] overview failed:", err.message);
+      captureException(err);
+      sendError(res, "Internal error", 500);
+    }
+  });
+
+  /**
+   * POST /api/v1/ops/sweep-stale — 立即执行一次僵尸 record 清扫
+   * spec: fix-processing-stuck.md 场景 3.1/3.2
+   * 用途：运维手动触发 + E2E 验证锚点；鉴权与 overview 一致
+   */
+  router.post("/api/v1/ops/sweep-stale", async (req, res) => {
+    const denial = checkOpsAccess(req);
+    if (denial) {
+      sendError(res, denial.message, denial.status);
+      return;
+    }
+
+    try {
+      const { swept } = await sweepStaleRecords();
+      sendJson(res, { swept });
+    } catch (err: any) {
+      console.error("[ops] sweep-stale failed:", err.message);
       captureException(err);
       sendError(res, "Internal error", 500);
     }

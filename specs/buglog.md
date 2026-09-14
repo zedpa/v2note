@@ -19,6 +19,15 @@
 
 （按时间倒序，新条目添加在此处下方）
 
+### 2026-09-14 [bug] 录音卡「AI 处理中」骨架屏永不恢复
+- **现象**：用户录音后时间线卡片长时间停留在「AI 处理中...」骨架屏（直至 30-40 分钟清扫兜底），无可操作出口
+- **根因**：①`transcribeAudioFile` 无超时——retry-audio 把 record 置 processing 后调 Python DashScope 文件识别，Python 挂起（网络停滞/机器休眠/僵死）则 Promise 永不 settle；②gateway 进程死亡时 catch 回滚逻辑不执行，留下 processing 僵尸；③僵尸清扫统一 30min 阈值且一律置 failed，processing 卡住要等 30 分钟且失败卡片无重试入口
+- **修复**：specs/fix-processing-stuck.md —— ①transcribeAudioFile 加 120s 超时（SIGKILL + reject，retry-audio catch 回滚 pending_retry）；②清扫分流：processing 阈值缩至 10min，无 transcript 的僵尸置 pending_retry（用户本地音频可重试）、有 transcript 置 failed、uploading 30min 不变；③新增 POST /api/v1/ops/sweep-stale 内部端点（ops 鉴权复用）供运维/E2E 触发
+- **回归测试**：`e2e/processing-stuck.spec.ts`（僵尸清扫→卡片可重试 + 端点 401）；`gateway/src/handlers/asr-transcribe-timeout.test.ts`（5 例）；`gateway/src/jobs/sweep-stale-records.test.ts` 分流用例
+- **数据修复**：用户卡死的 record 已手动置回 pending_retry（本地音频可点重试恢复）
+- **教训**：所有 spawn 子进程的外部调用必须带超时 kill，不能让 Promise 永不 settle；「卡死态」清扫的转置目标应指向**可恢复**状态（pending_retry）而非终态（failed），把恢复主动权还给用户
+- **已提炼**：❌ 仅此例（子进程超时可推广为规则，待同类再现时提炼）
+
 ### 2026-09-14 [bug] 录音完成到上屏延迟约 2 分钟
 - **现象**：松手结束录音后 toast 立即提示「已记录」，但时间线上真正的日记卡片约 2 分钟后才出现
 - **根因**：三环串行叠加——①普通录音松手时前端发 `asr.cancel` 杀掉已运行全程的实时 ASR 会话，随后 HTTP 推送路径对整段 WAV 冷启动 Python + DashScope 重转写（10-60s）；②retry-audio 的 processEntry 完成后不发任何 WS 通知，前端只能靠 5s 轮询；③useNotes 轮询触发集合不含 `pending_retry` 且首次 fetch 先于服务端建单返回 → 轮询不启动，直到切页/下拉才刷新

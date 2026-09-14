@@ -183,6 +183,7 @@ v2note/
 - [E2E] 冷启动必须处理三步：登录 → onboarding 跳过 → first-run 遮罩关闭；或用 Gateway API 注册 + token 注入绕过全部 UI 流程
 - [环境] 启动 dev server / 跑 E2E 前，先清理端口占用再起新实例：`Get-NetTCPConnection -LocalPort 3000,3001` 查占用 → `taskkill /F /T /PID <主进程>` 杀旧实例**进程树**（gateway 是 cluster，必须杀主进程，否则它会把 worker 反复重启）。多实例抢同一端口会触发 `EADDRINUSE` 崩溃循环（worker died→restarting 刷屏），且先绑端口的实例静默存活、后起的崩溃，极难定位。
 - [流程] 关键长任务（全量 E2E / dev server）除依赖 harness task notification 外，**另设独立 Monitor 兜底完成通知**：Windows 下 harness kill 后台 bash 任务时，孙进程（next-server / gateway-primary / playwright）常存活为孤儿，task 标记 killed 但进程仍在跑，完成通知就此丢失。兜底方式：Monitor 轮询关键 PID 退出（`tasklist //FI "PID eq <pid>"`）或日志完成标记，退出即推送末尾摘要。
+- [E2E] Windows 低内存时全量回归会大面积 worker 崩溃（`code=3221225794` = 0xC0000142 STATUS_DLL_INIT_FAILED，commit charge 封顶）：跑全量前先查空闲内存（`Get-CimInstance Win32_OperatingSystem` → FreePhysicalMemory ≥6GB 再跑默认 workers；紧张时 `--workers=2` 或只跑改动面 spec）。**识别特征**：测试 0ms 死亡、无 artifact、大量 did-not-run——这是无效运行，不得作为回归判定依据。
 
 新发现的通用规则（跨域、流程类）追加到此处；领域陷阱追加到 `docs/pitfalls/` 对应文件。
 
