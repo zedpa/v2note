@@ -162,7 +162,10 @@ async function request<T>(
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error ?? `API error ${res.status}`);
+    // 携带 HTTP status，供调用方区分 401/403/503 等权限类错误（ops-dashboard 场景 4.x/5.3）
+    const e = new Error(err.error ?? `API error ${res.status}`) as Error & { status?: number };
+    e.status = res.status;
+    throw e;
   }
 
   return res.json();

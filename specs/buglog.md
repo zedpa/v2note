@@ -670,3 +670,15 @@
 - **根因**：① 调试过程中累积了 3 个独立 gateway 实例同时抢 3001——先绑端口的 cluster 主进程静默存活，后起的 worker 反复 `EADDRINUSE` 崩溃重启；② Windows 下 harness kill 后台 bash 任务时只终止了 npm/npx wrapper，孙进程（next-server / gateway cluster 主 / playwright）未被 cascade，成孤儿继续运行，task notification 与实际进程状态脱节。
 - **改进**：① 启动 dev server / 跑 E2E 前先 `Get-NetTCPConnection -LocalPort 3000,3001` 查占用，`taskkill /F /T /PID <主进程>` 杀旧实例**进程树**（gateway 是 cluster，必须杀主进程，否则它会重启 worker）再起新实例；② 关键长任务除 task notification 外**另设独立 Monitor 兜底**——轮询关键 PID 退出（`tasklist //FI "PID eq <pid>"`）或日志完成标记，退出即推送末尾摘要，避免盲等孤儿进程。
 - **已提炼**：✅ 写入 CLAUDE.md 已知陷阱（[环境] 端口清理 + [流程] Monitor 兜底）
+
+### [2026-09-14] [预存失败] 鸿蒙录音单测 use-audio-recorder base64 断言失败
+- **现象**：`features/recording/hooks/__tests__/use-audio-recorder.test.ts` > `should_use_harmony_bridge_audio_when_harmony_platform` 断言 `recordingResult.base64` 为 `"aGVsbG8="`，实际为 `""`。干净工作区（stash 全部改动）上复现，确认为预存失败（引入于 933f508「适配鸿蒙」）。
+- **影响**：根目录全量单测 1010 中唯一红；与 ops-dashboard 无关。
+- **处置**：本次未修复（属 spec 087 鸿蒙适配域），另行立项或在 087 实施时修复。
+- **已提炼**：❌ 首次出现
+
+### [2026-09-14] [预存 bug] releases.ts requireAdmin 抛错被 Router 降级为 500
+- **现象**：`gateway/src/routes/releases.ts` 的 `requireAdmin` 抛 `Object.assign(new Error, {status})`，但 Router 只对 `instanceof HttpError` 保留 status，其余一律 500 —— 401/403/503 实际都变成 500，客户端无法区分未认证/非管理员/未配置。
+- **发现于**：ops-dashboard 实现期对照 requireAdmin 模式时发现；ops.ts 已改为 handler 内直接 `sendError` 返回正确状态码（未沿用该模式）。
+- **处置**：本次未修复（涉及 releases 全部 admin 端点的行为变更），建议另开 `fix-releases-admin-status` spec 对齐 ops.ts 模式。
+- **已提炼**：❌ 首次出现

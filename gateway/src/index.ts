@@ -51,6 +51,7 @@ import { registerFeedbackRoutes } from "./routes/feedback.js";
 import { registerEventRoutes } from "./routes/events.js";
 import { registerTestHelperRoutes } from "./routes/test-helpers.js";
 import { registerIMRoutes } from "./routes/im.js";
+import { registerOpsRoutes } from "./routes/ops.js";
 import { startStaleRecordSweeper } from "./jobs/sweep-stale-records.js";
 import { startFeedbackAutoCloseJob } from "./jobs/feedback-auto-close.js";
 import { warnIfInsecureDefaults } from "./handlers/feedback-loop.js";
@@ -166,6 +167,7 @@ registerWikiRoutes(router);
 registerFeedbackRoutes(router);
 registerEventRoutes(router);
 registerIMRoutes(router);
+registerOpsRoutes(router);
 // ⚠️ 仅 ENABLE_E2E_HELPERS=1 时生效（spec: fix-oss-image-traffic-storm.md）
 registerTestHelperRoutes(router);
 

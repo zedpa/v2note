@@ -1,1 +1,1 @@
-- [E2E Baseline Red](project_e2e_baseline_red.md) — 2026-09-13 全量 E2E 59 failed 均为预存量分类清单，判定回归前先对比此清单
+- [E2E Baseline Red](project_e2e_baseline_red.md) — 2026-09-14 全量 E2E 247 tests: 111 passed/59 failed/7 flaky/59 did-not-run，failed 59 与 2026-09-13 基线清单吻合，判定回归前先对比此清单

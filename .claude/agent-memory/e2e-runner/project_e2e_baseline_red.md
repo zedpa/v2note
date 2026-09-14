@@ -5,6 +5,8 @@ metadata:
   type: project
 ---
 
+2026-09-14 全量基线（ops-dashboard 合入后）：247 tests = 111 passed / 59 failed / 7 flaky / 11 skipped / 59 did-not-run（34.7min，8 workers）。failed 仍为 59 且清单与下方 2026-09-13 分类逐项吻合 → 无回归；ops-dashboard 3/3 通过。「did not run」是 beforeAll/串行 setup 用例（如 voice-todo-ext-e3b「注册并创建测试待办」、cold-start-welcome「注册新账号」）失败后的级联未执行，属既有现象的报表呈现，非新问题。
+
 2026-09-13 全量 `npx playwright test` 基线：59 failed / 8 flaky / 11 skipped / 103 passed（26.8min，8 workers）。除 fix-tech-debt-cleanup 新增 spec 外，e2e/ 目录无任何改动，且当时工作区 diff 仅含时间线侧栏按钮 + structure-panel 删除 + gateway 测试基建，故以下失败均为**预存量**，不视为回归。
 
 **Why:** 主 Agent 在 Phase 4 需要区分「预存量失败」与「本次改动回归」，避免误修/误判。
