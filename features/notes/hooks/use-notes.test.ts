@@ -161,3 +161,87 @@ describe("useNotes polling [regression: fix-oss-image-traffic-storm]", () => {
     expect(result.current.autoRefreshPaused).toBe(false);
   }, 8000);
 });
+
+// ─────────────────────────────────────────────────────────────
+// fix-recording-display-latency 方案 3：pending_retry 轮询 + capture:synced 刷新
+// ─────────────────────────────────────────────────────────────
+describe("useNotes pending_retry & capture:synced [regression: fix-recording-display-latency]", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    (listRecords as any).mockReset();
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+  });
+
+  const recordWith = (status: string) => ({
+    id: `r-${Math.random()}`,
+    status,
+    source: "voice",
+    source_type: "think",
+    transcript: { text: "" },
+    created_at: new Date().toISOString(),
+  });
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("should_start_polling_when_pending_retry_record_present", async () => {
+    // 场景 3.1：列表含 pending_retry → 轮询启动（与 processing 同等对待）
+    (listRecords as any).mockResolvedValue([recordWith("pending_retry")]);
+    const { useNotes } = await import("./use-notes");
+    const { result } = renderHook(() => useNotes());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const callsAfterInit = (listRecords as any).mock.calls.length;
+
+    // POLL_INTERVAL=100ms → 等 350ms 应至少多出 2 轮
+    await waitFor(
+      () =>
+        expect(
+          (listRecords as any).mock.calls.length,
+        ).toBeGreaterThanOrEqual(callsAfterInit + 2),
+      { timeout: 3000, interval: 50 },
+    );
+  }, 8000);
+
+  it("should_not_poll_when_only_completed_records_present", async () => {
+    // 场景 3.3：无未完成记录 → 轮询停止（现状不变）
+    (listRecords as any).mockResolvedValue([recordWith("completed")]);
+    const { useNotes } = await import("./use-notes");
+    const { result } = renderHook(() => useNotes());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const callsAfterInit = (listRecords as any).mock.calls.length;
+
+    await sleep(350);
+    expect((listRecords as any).mock.calls.length).toBe(callsAfterInit);
+  }, 8000);
+
+  it("should_refetch_when_capture_synced_event_dispatched", async () => {
+    // 场景 3.2：sync-orchestrator 推送成功 → dispatch capture:synced → 立即刷新
+    (listRecords as any).mockResolvedValue([recordWith("completed")]);
+    const { useNotes } = await import("./use-notes");
+    const { result } = renderHook(() => useNotes());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const callsBefore = (listRecords as any).mock.calls.length;
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("capture:synced", {
+          detail: { localId: "l-1", serverId: "s-1" },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(
+      () =>
+        expect(
+          (listRecords as any).mock.calls.length,
+        ).toBeGreaterThan(callsBefore),
+      { timeout: 2000 },
+    );
+  }, 8000);
+});

@@ -10,6 +10,7 @@ import { transcriptRepo } from "../db/repositories/index.js";
 import { getVocabularyIdForDevice } from "../cognitive/vocabulary-sync.js";
 import { processEntry } from "./process.js";
 import { matchVoiceCommand } from "./voice-commands.js";
+import { isClientIdUniqueViolation } from "../lib/client-id.js";
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -48,6 +49,11 @@ interface ASRSession {
   partialText: string;
   locationText?: string;
   notebook?: string;
+  /**
+   * fix-recording-display-latency：前端幂等键（= 本地 capture 的 localId）。
+   * 建单时作为 record.client_id 写入，与 HTTP 推送共享 (user_id, client_id) 唯一约束。
+   */
+  clientId?: string;
   // 磁盘音频存储（替代原来的内存 Buffer[]）
   audioFile: string;
   audioStream: WriteStream;
@@ -78,6 +84,7 @@ export async function startASR(
   _userId2?: string,
   sourceContext?: "todo" | "timeline" | "chat" | "review",
   saveAudio?: boolean,
+  clientId?: string,
 ): Promise<void> {
   const asrT0 = Date.now();
   const apiKey = process.env.DASHSCOPE_API_KEY;
@@ -118,6 +125,7 @@ export async function startASR(
     transcriptOnly: saveAudio === false,
     startTime: Date.now(),
     sourceContext,
+    clientId,
   };
   sessions.set(userId, session);
   console.log(`[asr][⏱ session-create] ${Date.now() - asrT0}ms`);
@@ -584,8 +592,16 @@ async function finishUploadASR(
 
 /**
  * Shared logic: create record + transcript, trigger AI processing.
+ *
+ * fix-recording-display-latency 场景 1.3（client_id 幂等）：
+ *   - session.clientId 存在时以 client_id 建单，与 HTTP 推送共享
+ *     (user_id, client_id) 唯一约束；
+ *   - 撞 23505 说明 HTTP 推送已先建单 → findByClientId 回退：
+ *       · 已有 record 为 pending_retry → WS 侧接管（写 transcript +
+ *         置 processing + 照常 OSS/processEntry）；
+ *       · 否则（processing/completed）→ 只回 asr.done 携带已有 recordId。
  */
-async function createRecordAndProcess(
+export async function createRecordAndProcess(
   clientWs: WsWebSocket,
   session: ASRSession,
   transcript: string,
@@ -599,72 +615,106 @@ async function createRecordAndProcess(
       ? "command_voice"
       : "voice";
 
-  const record = await recordRepo.create({
+  const createFields = {
     user_id: session.userId,
     status: "processing",
     source: recordSource,
     duration_seconds: durationSeconds,
     location_text: session.locationText,
     notebook: session.notebook,
-  });
+    ...(session.clientId ? { client_id: session.clientId } : {}),
+  };
 
-  await transcriptRepo.create({
-    record_id: record.id,
-    text: transcript,
-    language: "zh",
-  });
+  let recordId: string;
+  /** 竞态回退命中已在处理的 record 时置 false：不重复写 transcript / 触发 processEntry */
+  let shouldProcess = true;
+
+  try {
+    const record = await recordRepo.create(createFields);
+    recordId = record.id;
+    await transcriptRepo.create({
+      record_id: recordId,
+      text: transcript,
+      language: "zh",
+    });
+  } catch (err) {
+    // 仅 client_id 唯一约束冲突才走幂等回退，其余错误原样抛出
+    if (!session.clientId || !isClientIdUniqueViolation(err)) throw err;
+    const existing = await recordRepo.findByClientId(session.userId, session.clientId);
+    if (!existing) throw err;
+    recordId = existing.id;
+    if (existing.status === "pending_retry") {
+      // HTTP 推送先建单但尚未转写 → WS 侧接管
+      console.log(`[asr] client_id race: takeover pending_retry record ${recordId}`);
+      await recordRepo.updateFields(recordId, { status: "processing" });
+      await transcriptRepo.create({
+        record_id: recordId,
+        text: transcript,
+        language: "zh",
+      });
+    } else {
+      // 已在处理/已完成 → 只回 asr.done
+      console.log(`[asr] client_id race: record ${recordId} already ${existing.status}, reply asr.done only`);
+      shouldProcess = false;
+    }
+  }
 
   sendToClient(clientWs, {
     type: "asr.done",
     payload: {
       transcript,
-      recordId: record.id,
+      recordId,
       duration: durationSeconds,
     },
   });
 
-  // Save audio to OSS and update record with the URL
-  if (session.audioBytes > 0) {
-    try {
-      const { uploadPCM, isOssConfigured } = await import("../storage/oss.js");
-      if (isOssConfigured()) {
-        // 从磁盘读取 PCM 数据，分块传入 uploadPCM
-        const pcmData = readFileSync(session.audioFile);
-        const audioUrl = await uploadPCM(session.userId, [pcmData]);
-        await recordRepo.updateFields(record.id, { audio_path: audioUrl });
+  if (shouldProcess) {
+    // Save audio to OSS and update record with the URL
+    if (session.audioBytes > 0) {
+      try {
+        const { uploadPCM, isOssConfigured } = await import("../storage/oss.js");
+        if (isOssConfigured()) {
+          // 从磁盘读取 PCM 数据，分块传入 uploadPCM
+          const pcmData = readFileSync(session.audioFile);
+          const audioUrl = await uploadPCM(session.userId, [pcmData]);
+          await recordRepo.updateFields(recordId, { audio_path: audioUrl });
+        }
+      } catch (err) {
+        console.error("[asr] OSS audio upload failed:", err);
       }
-    } catch (err) {
-      console.error("[asr] OSS audio upload failed:", err);
+      // 上传完成后清理临时文件
+      cleanupSessionFiles(session);
     }
-    // 上传完成后清理临时文件
+
+    // Trigger AI processing in background
+    processEntry({
+      text: transcript,
+      deviceId: session.userId,
+      userId: session.userId,
+      recordId,
+      notebook: session.notebook,
+      forceCommand: session.forceCommand,
+      sourceContext: session.sourceContext,
+    })
+      .then(async (result) => {
+        console.log(`[asr] Process result for ${recordId}: ${JSON.stringify(result)}`);
+        sendToClient(clientWs, {
+          type: "process.result",
+          payload: result,
+        });
+
+      })
+      .catch((err) => {
+        console.error("[asr] Process error:", err);
+        sendToClient(clientWs, {
+          type: "error",
+          payload: { message: `AI processing failed: ${err.message}` },
+        });
+      });
+  } else if (session.audioBytes > 0) {
+    // 跳过接管时仍清理临时文件
     cleanupSessionFiles(session);
   }
-
-  // Trigger AI processing in background
-  processEntry({
-    text: transcript,
-    deviceId: session.userId,
-    userId: session.userId,
-    recordId: record.id,
-    notebook: session.notebook,
-    forceCommand: session.forceCommand,
-    sourceContext: session.sourceContext,
-  })
-    .then(async (result) => {
-      console.log(`[asr] Process result for ${record.id}: ${JSON.stringify(result)}`);
-      sendToClient(clientWs, {
-        type: "process.result",
-        payload: result,
-      });
-
-    })
-    .catch((err) => {
-      console.error("[asr] Process error:", err);
-      sendToClient(clientWs, {
-        type: "error",
-        payload: { message: `AI processing failed: ${err.message}` },
-      });
-    });
 }
 
 /**

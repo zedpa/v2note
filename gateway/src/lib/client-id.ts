@@ -22,3 +22,22 @@ export function isValidClientId(v: unknown): v is string {
   if (v.length < 32 || v.length > 64) return false;
   return CLIENT_ID_RE.test(v);
 }
+
+/**
+ * A1（fix-cold-resume-silent-loss Phase 3）：
+ * 并发创建时两条同 (userId, client_id) 写入可能都 miss 了 findByClientId，
+ * 导致第二条 INSERT 撞 partial unique index 抛 Postgres 23505。
+ *
+ * 错误形状：pg 错误对象带 code="23505"，constraint 字段含 "client_id"。
+ * 生产索引名称未知，放宽匹配：只要约束名/detail 包含 client_id 即判定。
+ *
+ * 调用方捕获后应回退 findByClientId 复用已有行（语义等同于"幂等成功"）。
+ */
+export function isClientIdUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; constraint?: unknown; detail?: unknown };
+  if (e.code !== "23505") return false;
+  const constraint = typeof e.constraint === "string" ? e.constraint : "";
+  const detail = typeof e.detail === "string" ? e.detail : "";
+  return constraint.includes("client_id") || detail.includes("client_id");
+}

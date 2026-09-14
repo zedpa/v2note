@@ -118,11 +118,13 @@ export function useNotes(notebook?: string | null, wikiPageId?: string | null) {
   //   - 页面不可见时跳过本轮（不消耗计数）
   //   - 只要无 processing/uploading 就彻底关 timer（场景 6）
   useEffect(() => {
+    // fix-recording-display-latency 场景 3.1：pending_retry 同样触发轮询
     const hasProcessing = notes.some(
       (n) =>
         n.status === "uploading" ||
         n.status === "uploaded" ||
-        n.status === "processing",
+        n.status === "processing" ||
+        n.status === "pending_retry",
     );
 
     // 没有需要轮询的记录 → 关掉 timer，同时重置暂停态（下次有 processing 又会启动）
@@ -192,9 +194,15 @@ export function useNotes(notebook?: string | null, wikiPageId?: string | null) {
     const unsubUploaded = on("recording:uploaded", () => fetchNotes(true));
     const unsubProcessed = on("recording:processed", () => fetchNotes(true));
 
+    // fix-recording-display-latency 场景 3.2：HTTP 推送成功标记 synced 后
+    // sync-orchestrator 派发 window CustomEvent（非 events 总线），收到立即刷新
+    const onCaptureSynced = () => fetchNotes(true);
+    window.addEventListener("capture:synced", onCaptureSynced);
+
     return () => {
       unsubUploaded();
       unsubProcessed();
+      window.removeEventListener("capture:synced", onCaptureSynced);
     };
   }, [fetchNotes]);
 

@@ -19,6 +19,14 @@
 
 （按时间倒序，新条目添加在此处下方）
 
+### 2026-09-14 [bug] 录音完成到上屏延迟约 2 分钟
+- **现象**：松手结束录音后 toast 立即提示「已记录」，但时间线上真正的日记卡片约 2 分钟后才出现
+- **根因**：三环串行叠加——①普通录音松手时前端发 `asr.cancel` 杀掉已运行全程的实时 ASR 会话，随后 HTTP 推送路径对整段 WAV 冷启动 Python + DashScope 重转写（10-60s）；②retry-audio 的 processEntry 完成后不发任何 WS 通知，前端只能靠 5s 轮询；③useNotes 轮询触发集合不含 `pending_retry` 且首次 fetch 先于服务端建单返回 → 轮询不启动，直到切页/下拉才刷新
+- **修复**：specs/fix-recording-display-latency.md —— ①在线普通录音松手改发 `asr.stop` 复用实时转写直接建单，client_id 全链路幂等（asr.start 携带 clientId = capture localId = HTTP client_id，唯一约束 + 23505 回退接管）；②retry-audio 完成后 `sendToUser` 推送 `process.result`；③轮询集合补 `pending_retry` + sync 成功派发 `capture:synced` 事件触发刷新
+- **回归测试**：`e2e/recording-display-latency.spec.ts`（3 行为，含真实 DashScope 合成语音验证）+ `gateway/src/handlers/asr-idempotency.test.ts` 等 15 个新单测
+- **教训**：实时链路（WS）与本地优先链路（HTTP 推送）并存时，必须用统一幂等键（client_id）让两条路径收敛到同一条服务端记录，否则「快路径」会因怕重复而被禁用，用户被迫走慢路径；异步完成的后台处理必须主动推送完成事件，不能假设轮询会发现
+- **已提炼**：❌ 仅此例（幂等键统一的思想已在 fix-cold-resume-silent-loss 系列体现）
+
 ### 2026-06-18 [bug] record.metadata 列缺失导致轻量分类/预抽取静默失败
 - **现象**：提交无 @路由的普通日记后，后端日志 `[digest] 轻量分类失败: column "metadata" does not exist`（42703），日记自动归类静默失效
 - **根因**：`record.ts:432 mergeMetadata` 写 `record.metadata`，三处写入点（digest.ts:137/153、lightweight-classifier.ts:148）依赖该列，但从无 migration 创建它；migration 061 注释「record.metadata 已有」是错误的。代码领先于 DB schema

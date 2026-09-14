@@ -12,6 +12,7 @@ vi.mock("../db/repositories/index.js", () => ({
     findByClientId: vi.fn(),
     findById: vi.fn(),
     findByUser: vi.fn(),
+    updateFields: vi.fn().mockResolvedValue(undefined),
   },
   transcriptRepo: {
     create: vi.fn().mockResolvedValue({}),
@@ -53,7 +54,22 @@ vi.mock("../lib/http-helpers.js", () => ({
   getUserId: vi.fn(() => "u-1"),
 }));
 
+// fix-recording-display-latency 方案 2：retry-audio 完成后 WS 推送 process.result
+const sendToUserMock = vi.hoisted(() => vi.fn(() => true));
+vi.mock("../proactive/engine.js", () => ({
+  getProactiveEngine: () => ({ sendToUser: sendToUserMock }),
+}));
+
+vi.mock("../handlers/asr.js", () => ({
+  transcribeAudioFile: vi.fn().mockResolvedValue("你好世界"),
+}));
+
+vi.mock("../cognitive/vocabulary-sync.js", () => ({
+  getVocabularyIdForDevice: vi.fn().mockResolvedValue(""),
+}));
+
 import { recordRepo } from "../db/repositories/index.js";
+import { processEntry } from "../handlers/process.js";
 import { readBody, sendJson } from "../lib/http-helpers.js";
 import { registerRecordRoutes } from "./records.js";
 
@@ -333,6 +349,81 @@ describe("GET /api/v1/records includes client_id", () => {
         id: "rec-1",
         client_id: "550e8400-e29b-41d4-a716-446655440333",
       }),
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// fix-recording-display-latency 方案 2
+// retry-audio 的 processEntry 完成后 → WS 推送 process.result
+// ─────────────────────────────────────────────────────────────
+describe("retry-audio process.result push [regression: fix-recording-display-latency]", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sendToUserMock.mockReturnValue(true);
+    handlers.clear();
+    registerRecordRoutes(fakeRouter as any);
+  });
+
+  /** 构造携带 ≥100 字节 WAV body 的请求 */
+  function wavReq(): any {
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.alloc(244); // 44 字节 header + 200 字节 payload
+      },
+    };
+  }
+
+  async function flushMicrotasks(): Promise<void> {
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+  }
+
+  it("should_push_process_result_to_user_when_process_entry_completes", async () => {
+    // 场景 2.1：processEntry 成功 → 向该用户的活跃 WS 推送 process.result
+    vi.mocked(recordRepo.findById).mockResolvedValue({
+      id: "rec-1",
+      user_id: "u-1",
+      status: "pending_retry",
+      notebook: null,
+    } as any);
+
+    const handler = handlers.get("POST /api/v1/records/:id/retry-audio")!;
+    await handler(wavReq(), {} as any, { id: "rec-1" }, {});
+    await flushMicrotasks();
+
+    expect(processEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ recordId: "rec-1", userId: "u-1" }),
+    );
+    expect(sendToUserMock).toHaveBeenCalledWith(
+      "u-1",
+      expect.objectContaining({ type: "process.result" }),
+    );
+    // HTTP 响应照常返回
+    expect(sendJson).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ recordId: "rec-1", transcript: "你好世界" }),
+    );
+  });
+
+  it("should_still_respond_ok_when_user_has_no_active_ws_connection", async () => {
+    // 场景 2.2：sendToUser 找不到连接（返回 false）→ 静默丢弃，HTTP 流程不受影响
+    sendToUserMock.mockReturnValue(false);
+    vi.mocked(recordRepo.findById).mockResolvedValue({
+      id: "rec-2",
+      user_id: "u-1",
+      status: "pending_retry",
+      notebook: null,
+    } as any);
+
+    const handler = handlers.get("POST /api/v1/records/:id/retry-audio")!;
+    await handler(wavReq(), {} as any, { id: "rec-2" }, {});
+    await flushMicrotasks();
+
+    expect(sendJson).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ recordId: "rec-2" }),
     );
   });
 });

@@ -63,6 +63,12 @@ export interface SaveFabCaptureInput {
    * 登录时应传 null（本地优先的"登录态"捕获不依赖 guest batch）。
    */
   guestBatchId?: string | null;
+  /**
+   * fix-recording-display-latency 场景 1.1：显式 localId。
+   * 在线录音时与 asr.start 携带的 clientId 一致，打通 WS 快车道与 HTTP 兜底的
+   * client_id 幂等链路。缺省时由 store 内部 genId（现状不变）。
+   */
+  localId?: string;
 }
 
 export interface SaveFabCaptureDeps {
@@ -130,6 +136,7 @@ export interface FinishDispatchInput {
 
 export type FinishDispatchAction =
   | { type: "send_asr_stop_force_command"; payload: { forceCommand: true; saveAudio: false; sessionId: string | undefined } }
+  | { type: "send_asr_stop" }
   | { type: "send_asr_cancel" }
   | { type: "noop_offline_command" }
   | { type: "noop" };
@@ -148,9 +155,10 @@ export function decideFinishDispatch(input: FinishDispatchInput): FinishDispatch
     }
     return { type: "noop_offline_command" };
   }
-  // 普通录音：WS 在线则 cancel partial 流
+  // fix-recording-display-latency 场景 1.1：普通录音 + WS 在线 → 发 asr.stop，
+  // 让 gateway 复用实时转写直接建单（替代旧的 asr.cancel 丢弃实时结果后整段重转写）
   if (input.wsConnected) {
-    return { type: "send_asr_cancel" };
+    return { type: "send_asr_stop" };
   }
   return { type: "noop" };
 }
@@ -200,6 +208,8 @@ export async function saveFabCapture(
     forceCommand: input.asCommand,
     notebook: input.notebook,
     userId: input.userId,
+    // fix-recording-display-latency：显式 localId（= asr.start 的 clientId）
+    localId: input.localId,
     // Phase 8：guest 捕获必须带 batch id；已登录捕获不带
     guestBatchId: input.userId === null ? input.guestBatchId ?? null : null,
     audioBlob: {

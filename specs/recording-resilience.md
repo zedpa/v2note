@@ -235,6 +235,31 @@ App 启动时除了恢复 pending_retry 条目外，还需要主动探测 HTTP �
 并且 (And)    不再长时间停留在"处理中"旋转动画
 ```
 
+#### 场景 1.6.2: 在线录音复用实时识别秒级上屏 <!-- ✅ completed (fix-recording-display-latency) -->
+```
+假设 (Given)  用户正在普通录音（非指令模式），且录音期间 WS 流式识别已建立
+当   (When)   用户松手结束录音
+那么 (Then)   前端发送 asr.stop（不再 cancel 实时会话）
+并且 (And)    gateway 用实时转写结果直接创建 record（带 client_id，与 HTTP 推送幂等）
+并且 (And)    时间线在数秒内显示新日记（标题回退 transcript 前缀）
+```
+
+#### 场景 1.6.3: HTTP 推送路径完成即时通知 <!-- ✅ completed (fix-recording-display-latency) -->
+```
+假设 (Given)  一条录音通过 retry-audio 完成 ASR 并触发 AI 后处理
+当   (When)   processEntry 完成
+那么 (Then)   gateway 向用户活跃 WS 推送 process.result
+并且 (And)    前端时间线立即刷新显示最终内容（不依赖轮询）
+```
+
+#### 场景 1.6.4: 时间线轮询覆盖 pending_retry <!-- ✅ completed (fix-recording-display-latency) -->
+```
+假设 (Given)  时间线列表中存在 status 为 pending_retry 的记录
+当   (When)   useNotes 评估轮询条件
+那么 (Then)   轮询自动启动直至记录收敛或达到上限
+并且 (And)    capture 推送成功后 capture:synced 事件触发立即刷新
+```
+
 ---
 
 ## Part 2: 连接保护加固

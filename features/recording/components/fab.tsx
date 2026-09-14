@@ -296,6 +296,11 @@ export function FAB({
             return;
           }
           awaitingCommandModeRef.current = false;
+          // fix-recording-display-latency 场景 1.1：asr.done 被接受且带 recordId →
+          // record 已由 WS 快车道创建，立即刷新时间线（不再等轮询/下次操作）
+          if (msg.payload.recordId) {
+            emit("recording:uploaded");
+          }
           // 新链路：UI 已由 saveFabCapture 处理，不再在此 emit "已记录" 或启动 pipeline
           break;
         }
@@ -478,6 +483,9 @@ export function FAB({
               notebook: activeNotebookRef.current ?? undefined,
               sourceContext: sourceContextRef.current,
               sessionId: activeSessionIdRef.current ?? undefined,
+              // fix-recording-display-latency 场景 1.1：clientId 全链路幂等
+              // （= 本地 capture 的 localId = HTTP 推送的 client_id）
+              clientId: cacheIdRef.current ?? undefined,
             } as never,
           });
           for (const chunk of preBufferRef.current) {
@@ -659,6 +667,8 @@ export function FAB({
           userId,
           guestBatchId,
           sourceContext: sourceCtx,
+          // fix-recording-display-latency：localId 与 asr.start 的 clientId 一致
+          localId: cacheIdRef.current ?? undefined,
         });
         savedOk = result.saved !== null;
         if (savedOk) {
@@ -698,12 +708,13 @@ export function FAB({
         return;
       }
 
-      // 有 WS 连接时 cancel 正在进行的 asr 流（普通录音；指令模式走 asr.stop 不再 cancel）
-      if (dispatch.type === "send_asr_cancel") {
+      // fix-recording-display-latency 场景 1.1：普通录音 + WS 在线 → 发 asr.stop，
+      // gateway 用实时转写直接建单；指令模式走上面的 forceCommand 分支，不在此处理
+      if (dispatch.type === "send_asr_stop") {
         try {
-          client.send({ type: "asr.cancel", payload: {} });
+          client.send({ type: "asr.stop", payload: {} });
         } catch {
-          // 忽略
+          // 忽略（WS 掉线时 HTTP 推送兜底，client_id 幂等保证不重复）
         }
       }
 

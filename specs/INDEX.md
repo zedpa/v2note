@@ -10,7 +10,7 @@
 6. superseded 状态的 spec 已被合并，永远不要引用它们，使用 superseded_by 指向的文件
 -->
 
-> 最后更新：2026-09-14 | 共 122 个 spec（6 active / 6 draft / 80 completed / 31 superseded / 3 deprecated）
+> 最后更新：2026-09-14 | 共 123 个 spec（6 active / 6 draft / 81 completed / 31 superseded / 3 deprecated）
 
 ## 🔵 Active（当前有效，可直接引用和修改）
 
@@ -43,6 +43,7 @@
 
 | id | title | domain | file |
 |----|-------|--------|------|
+| fix-recording-display-latency | Fix: 录音完成到上屏延迟约 2 分钟 — 复用实时 ASR + 完成推送 + 轮询覆盖 | voice | fix-recording-display-latency.md |
 | 134 | 运营仪表盘（Ops Dashboard）— AI-Native Ops Phase 5 | infra | ops-dashboard.md |
 | 133 | 反馈闭环 — 用户问题从提出到确认关闭 | infra | feedback-loop.md |
 | fix-tech-debt-cleanup | Fix: 技术债清理 — __inbox__ 入口 / structure-panel 孤儿组件 / gateway 测试基建 | infra | fix-tech-debt-cleanup.md |

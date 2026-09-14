@@ -173,6 +173,41 @@ describe("saveFabCapture [regression: fix-cold-resume-silent-loss]", () => {
     expect(created[0].userId).toBeNull();
   });
 
+  // ─── fix-recording-display-latency：显式 localId（= asr.start 的 clientId）───
+
+  it("should_pass_explicit_localId_to_store_when_provided", async () => {
+    // 场景 1.1：localId 与 asr.start 携带的 clientId 一致，打通 WS/HTTP 幂等
+    const { store, created } = mockStore();
+    await saveFabCapture(
+      {
+        chunks: [pcmChunk(32000)],
+        asCommand: false,
+        notebook: null,
+        userId: "u-1",
+        sourceContext: "fab",
+        localId: "cid-uuid-1",
+      },
+      { store, triggerSync: vi.fn() },
+    );
+    expect(created[0].localId).toBe("cid-uuid-1");
+  });
+
+  it("should_omit_localId_when_not_provided", async () => {
+    // 向后兼容：不传 localId 时 store.create 入参不含该字段（store 内部 genId）
+    const { store, created } = mockStore();
+    await saveFabCapture(
+      {
+        chunks: [pcmChunk(32000)],
+        asCommand: false,
+        notebook: null,
+        userId: "u-1",
+        sourceContext: "fab",
+      },
+      { store, triggerSync: vi.fn() },
+    );
+    expect(created[0].localId).toBeUndefined();
+  });
+
   // ─── M4: saveFabCapture 抛错时上层仍能拿到 chunks 兜底 ────
 
   it("should_keep_pcm_chunks_when_saveFabCapture_throws_quota_error", async () => {
@@ -309,13 +344,15 @@ describe("decideFinishDispatch [regression: fix-cold-resume-silent-loss]", () =>
     expect(a.type).toBe("noop_offline_command");
   });
 
-  it("should_send_asr_cancel_when_not_command_but_ws_connected", () => {
+  it("should_send_asr_stop_when_normal_recording_and_ws_connected", () => {
+    // fix-recording-display-latency 场景 1.1：普通录音 + WS 在线 → 发 asr.stop
+    // 复用实时转写直接建单（替代旧的 asr.cancel 丢弃实时结果）
     const a = decideFinishDispatch({
       asCommand: false,
       wsConnected: true,
       sessionId: null,
     });
-    expect(a.type).toBe("send_asr_cancel");
+    expect(a.type).toBe("send_asr_stop");
   });
 
   it("should_noop_when_not_command_and_ws_disconnected", () => {

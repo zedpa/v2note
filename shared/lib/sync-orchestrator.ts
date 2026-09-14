@@ -470,6 +470,22 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
                 });
                 // 推送成功 → 重置 auth 计数
                 state.authRefreshCount = 0;
+                // fix-recording-display-latency 场景 3.2：通知时间线立即刷新
+                // （HTTP 路径下 record 已创建，useNotes 刷新后轮询随即启动）
+                if (typeof window !== "undefined") {
+                  try {
+                    window.dispatchEvent(
+                      new CustomEvent("capture:synced", {
+                        detail: {
+                          localId: record.localId,
+                          serverId: result.serverId,
+                        },
+                      }),
+                    );
+                  } catch {
+                    // 事件派发失败不影响同步本身
+                  }
+                }
                 // fix-gateway-url-mismatch 场景 1.5：推送成功 → 标记通道恢复
                 try {
                   markHealthy();

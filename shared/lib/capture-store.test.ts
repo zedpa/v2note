@@ -511,3 +511,63 @@ describe("captureStore [regression: fix-cold-resume-silent-loss]", () => {
     });
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// fix-recording-display-latency：显式 localId（clientId 全链路幂等）
+// ─────────────────────────────────────────────────────────────
+describe("captureStore explicit localId [regression: fix-recording-display-latency]", () => {
+  beforeEach(async () => {
+    await resetDB();
+  });
+
+  it("should_use_explicit_localId_when_non_empty_string_provided", async () => {
+    // 场景 1.1：前端把 asr.start 的 clientId 作为本地 capture 的 localId
+    const rec = await captureStore.create({
+      kind: "diary",
+      text: null,
+      audioLocalId: null,
+      sourceContext: "fab",
+      forceCommand: false,
+      notebook: null,
+      userId: "u-1",
+      localId: "explicit-local-id-1",
+    });
+
+    expect(rec.localId).toBe("explicit-local-id-1");
+
+    // 且可按该 localId 读回（主键确实用了显式值）
+    const fetched = await captureStore.get("explicit-local-id-1");
+    expect(fetched).not.toBeNull();
+    expect(fetched?.userId).toBe("u-1");
+  });
+
+  it("should_generate_localId_when_explicit_localId_is_absent", async () => {
+    // 向后兼容：未传 localId → store 内部 genId（现状不变）
+    const rec = await captureStore.create({
+      kind: "diary",
+      text: null,
+      audioLocalId: null,
+      sourceContext: "fab",
+      forceCommand: false,
+      notebook: null,
+      userId: "u-1",
+    });
+    expect(rec.localId).toBeTruthy();
+  });
+
+  it("should_generate_localId_when_explicit_localId_is_empty_string", async () => {
+    // 边界：空字符串视为未传（避免写入空主键）
+    const rec = await captureStore.create({
+      kind: "diary",
+      text: null,
+      audioLocalId: null,
+      sourceContext: "fab",
+      forceCommand: false,
+      notebook: null,
+      userId: "u-1",
+      localId: "",
+    });
+    expect(rec.localId).toBeTruthy();
+    expect(rec.localId).not.toBe("");
+  });
+});

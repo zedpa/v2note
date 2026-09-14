@@ -11,7 +11,8 @@ import {
 } from "../db/repositories/index.js";
 import { processEntry } from "../handlers/process.js";
 import { getSignedUrl, isOssConfigured } from "../storage/oss.js";
-import { isValidClientId } from "../lib/client-id.js";
+import { isValidClientId, isClientIdUniqueViolation } from "../lib/client-id.js";
+import { getProactiveEngine } from "../proactive/engine.js";
 
 /**
  * A1（fix-cold-resume-silent-loss Phase 3）：
@@ -20,17 +21,8 @@ import { isValidClientId } from "../lib/client-id.js";
  * 原先会冒泡成 500，触发前端重试风暴。
  *
  * 捕获到约束冲突后回退一次 findByClientId 返回已存在行，语义等同于"幂等成功"。
- * 错误形状：pg 错误对象带 code="23505"，constraint 字段含 "client_id"。
+ * 判定函数已收敛到 ../lib/client-id.js（WS 侧 asr handler 复用同一判定）。
  */
-function isClientIdUniqueViolation(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const e = err as { code?: unknown; constraint?: unknown; detail?: unknown };
-  if (e.code !== "23505") return false;
-  const constraint = typeof e.constraint === "string" ? e.constraint : "";
-  const detail = typeof e.detail === "string" ? e.detail : "";
-  // 生产索引名称未知，放宽匹配：只要约束名/detail 包含 client_id 即判定
-  return constraint.includes("client_id") || detail.includes("client_id");
-}
 
 export function registerRecordRoutes(router: Router) {
   // Get signed audio URL for a record
@@ -343,9 +335,22 @@ export function registerRecordRoutes(router: Router) {
         notebook: record.notebook ?? undefined,
         forceCommand: false,
         sourceContext: "timeline",
-      }).catch((err) => {
-        console.error("[retry-audio] Process error:", err);
-      });
+      })
+        .then((result) => {
+          // fix-recording-display-latency 方案 2：HTTP 路径处理完成后即时推送
+          // process.result（格式同 WS 实时路径）；用户离线时 sendToUser 返回 false 静默丢弃
+          try {
+            getProactiveEngine().sendToUser(userId, {
+              type: "process.result",
+              payload: result,
+            });
+          } catch (pushErr) {
+            console.warn("[retry-audio] process.result push failed:", pushErr);
+          }
+        })
+        .catch((err) => {
+          console.error("[retry-audio] Process error:", err);
+        });
 
       sendJson(res, { recordId: record.id, transcript });
     } catch (err: any) {

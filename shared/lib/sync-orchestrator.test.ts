@@ -1446,3 +1446,67 @@ describe("syncOrchestrator [regression: fix-gateway-url-mismatch]", () => {
   });
 });
 
+
+// ─────────────────────────────────────────────────────────────
+// fix-recording-display-latency 方案 3：推送成功后 dispatch capture:synced
+// ─────────────────────────────────────────────────────────────
+describe("syncOrchestrator capture:synced event [regression: fix-recording-display-latency]", () => {
+  beforeEach(async () => {
+    vi.useRealTimers();
+    await resetDB();
+  });
+
+  it("should_dispatch_capture_synced_event_when_push_succeeds", async () => {
+    // 场景 3.2：推送成功标记 synced 后 → window 事件携带 localId + serverId
+    const rec = await captureStore.create({
+      kind: "chat_user_msg", text: "synced-evt", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const events: Array<{ localId?: string; serverId?: string }> = [];
+    const listener = (e: Event) => {
+      events.push((e as CustomEvent).detail ?? {});
+    };
+    window.addEventListener("capture:synced", listener);
+
+    try {
+      const opts = makeOpts();
+      const orch = createSyncOrchestrator(opts);
+      await orch.flushNow();
+    } finally {
+      window.removeEventListener("capture:synced", listener);
+    }
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toEqual({
+      localId: rec.localId,
+      serverId: `srv-${rec.localId}`,
+    });
+  });
+
+  it("should_not_dispatch_capture_synced_when_push_fails", async () => {
+    // 推送失败不派发事件（避免误导时间线刷新）
+    await captureStore.create({
+      kind: "chat_user_msg", text: "fail-evt", audioLocalId: null,
+      sourceContext: "chat_view", forceCommand: false, notebook: null, userId: "u-1",
+    });
+
+    const events: unknown[] = [];
+    const listener = (e: Event) => events.push(e);
+    window.addEventListener("capture:synced", listener);
+
+    try {
+      const opts = makeOpts({
+        pushCapture: vi.fn(async () => {
+          throw { code: "network", message: "offline" };
+        }),
+      });
+      const orch = createSyncOrchestrator(opts);
+      await orch.flushNow();
+    } finally {
+      window.removeEventListener("capture:synced", listener);
+    }
+
+    expect(events).toHaveLength(0);
+  });
+});

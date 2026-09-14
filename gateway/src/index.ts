@@ -102,7 +102,7 @@ type GatewayMessage =
   | { type: "chat.message"; payload: { text: string; client_id?: string } }
   | { type: "chat.end"; payload: Record<string, never> }
   | { type: "todo.aggregate"; payload: Record<string, never> }
-  | { type: "asr.start"; payload: { locationText?: string; mode?: ASRMode; notebook?: string; sourceContext?: "todo" | "timeline" | "chat" | "review"; saveAudio?: boolean } }
+  | { type: "asr.start"; payload: { locationText?: string; mode?: ASRMode; notebook?: string; sourceContext?: "todo" | "timeline" | "chat" | "review"; saveAudio?: boolean; clientId?: string } }
   | { type: "asr.stop"; payload: { saveAudio?: boolean; forceCommand?: boolean } }
   | { type: "asr.cancel"; payload: Record<string, never> }
   | { type: "action.confirm_reply"; payload: { confirm_id: string; confirmed: boolean } }
@@ -523,7 +523,7 @@ wss.on("connection", (ws) => {
 
         case "asr.start": {
           console.log(`[asr.start] notebook=${msg.payload.notebook}, mode=${msg.payload.mode}, sourceContext=${msg.payload.sourceContext}`);
-          await startASR(ws, authedUserId, msg.payload.locationText, msg.payload.mode, msg.payload.notebook, authedUserId, msg.payload.sourceContext, msg.payload.saveAudio);
+          await startASR(ws, authedUserId, msg.payload.locationText, msg.payload.mode, msg.payload.notebook, authedUserId, msg.payload.sourceContext, msg.payload.saveAudio, msg.payload.clientId);
           break;
         }
 

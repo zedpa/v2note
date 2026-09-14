@@ -91,6 +91,12 @@ export type CaptureCreateInput = Omit<
 > & {
   /** Phase 8（spec §4.3）：guest 批次标识（可选，仅 userId=null 时有意义） */
   guestBatchId?: string | null;
+  /**
+   * fix-recording-display-latency：显式 localId（可选）。
+   * 非空字符串时优先作为记录主键（与 asr.start 的 clientId 对齐，做全链路幂等）；
+   * 缺省/空串时内部 genId。
+   */
+  localId?: string;
   /** 可选：同时创建 audio blob（单事务原子写入） */
   audioBlob?: { pcmData: ArrayBuffer; duration: number };
 };
@@ -196,7 +202,11 @@ async function create(input: CaptureCreateInput): Promise<CaptureRecord> {
 
   const db = await openDB();
   try {
-    const localId = genId();
+    // fix-recording-display-latency：显式 localId 优先；空串视为未传
+    const localId =
+      typeof input.localId === "string" && input.localId.length > 0
+        ? input.localId
+        : genId();
     const createdAt = new Date().toISOString();
     let audioLocalId = input.audioLocalId;
 
