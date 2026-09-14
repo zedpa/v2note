@@ -19,6 +19,15 @@
 
 （按时间倒序，新条目添加在此处下方）
 
+### 2026-09-15 [bug] releases admin 端点鉴权错误统一 500 → 对齐 HttpError 契约
+- **spec**：`specs/fix-releases-admin-status.md`（risk: low，全自动 SDD）
+- **根因**：`requireAdmin` 抛 `Object.assign(new Error, {status})`（非 HttpError 实例），Router catch 只认 `instanceof HttpError`，401/403/503 一律降级 500；`verifyAccessToken` 透传的 JWT 错误同样落 500。另存在检查顺序缺陷：先查 ADMIN_USER_ID 配置再验凭证，「未配置 + 无凭证」会错回 503。
+- **修复**：requireAdmin 改抛 `HttpError` + try/catch 包裹 verifyAccessToken 转 401 + 检查顺序调整为 凭证→配置→身份比对（对齐 ops.ts checkOpsAccess 语义）。改动面仅 `gateway/src/routes/releases.ts`。
+- **测试**：新增 `gateway/src/routes/releases-admin-status.test.ts`（11 例，真实 Router 全链路驱动，describe 标注 `regression: fix-releases-admin-status`）；E2E `e2e/releases-admin-status.spec.ts` 3/3（红 500→绿 401/401/403 实锤）；gateway 全量 1280 例绿（1 已知 flaky）；根目录 1019/1020（唯一红为 087 鸿蒙预存）；tsc 错误数 stash 前后均为 27 全预存。
+- **审查**：Phase 1b code-review-global 发现「修复方案遗漏检查顺序调整」表述缺陷，已修正后进实现（否则边界条件静默失守）。
+- **回写**：ops-dashboard.md 新增场景 4.4（releases admin 状态码契约）。
+- **已提炼**：✅ 通用教训——**抛错式鉴权辅助函数必须抛 `HttpError`**（Router 契约），新增鉴权函数时对照 ops.ts `checkOpsAccess` 的四态语义（401/401/503/403）与检查顺序。
+
 ### 2026-09-14 [bug] 录音卡「AI 处理中」骨架屏永不恢复
 - **现象**：用户录音后时间线卡片长时间停留在「AI 处理中...」骨架屏（直至 30-40 分钟清扫兜底），无可操作出口
 - **根因**：①`transcribeAudioFile` 无超时——retry-audio 把 record 置 processing 后调 Python DashScope 文件识别，Python 挂起（网络停滞/机器休眠/僵死）则 Promise 永不 settle；②gateway 进程死亡时 catch 回滚逻辑不执行，留下 processing 僵尸；③僵尸清扫统一 30min 阈值且一律置 failed，processing 卡住要等 30 分钟且失败卡片无重试入口
@@ -697,5 +706,5 @@
 ### [2026-09-14] [预存 bug] releases.ts requireAdmin 抛错被 Router 降级为 500
 - **现象**：`gateway/src/routes/releases.ts` 的 `requireAdmin` 抛 `Object.assign(new Error, {status})`，但 Router 只对 `instanceof HttpError` 保留 status，其余一律 500 —— 401/403/503 实际都变成 500，客户端无法区分未认证/非管理员/未配置。
 - **发现于**：ops-dashboard 实现期对照 requireAdmin 模式时发现；ops.ts 已改为 handler 内直接 `sendError` 返回正确状态码（未沿用该模式）。
-- **处置**：本次未修复（涉及 releases 全部 admin 端点的行为变更），建议另开 `fix-releases-admin-status` spec 对齐 ops.ts 模式。
-- **已提炼**：❌ 首次出现
+- **处置**：~~本次未修复~~ → **已于 2026-09-15 由 fix-releases-admin-status 修复**（见上方 2026-09-15 条目），最终选 HttpError 抛错模式而非 ops.ts 模式（requireAdmin 为跨 handler 前置函数，抛错模式改动最小）。
+- **已提炼**：✅ 已随修复条目提炼

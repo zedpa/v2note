@@ -82,6 +82,16 @@ updated: 2026-09-14
 那么 (Then)   返回完整概览数据（同管理员视图）
 ```
 
+### 场景 4.4: releases admin 端点鉴权状态码契约（回写自 fix-releases-admin-status）
+```
+假设 (Given)  releases 的 4 个 admin 端点（POST /releases、POST /releases/:id/upload、PATCH /releases/:id、GET /releases）
+当   (When)   请求 releases admin 端点且鉴权失败
+那么 (Then)   状态码按序判别：无 Authorization 头 → 401；JWT 无效/过期 → 401；ADMIN_USER_ID 未配置 → 503；userId 非管理员 → 403
+并且 (And)    不再统一降级为 500（requireAdmin 改抛 HttpError，由 Router 保留 status）
+并且 (And)    检查顺序为 凭证 → 配置 → 身份比对（未配置 + 无凭证时返回 401 而非 503）
+并且 (And)    INTERNAL_API_TOKEN 旁路不适用于 releases admin 端点（仅 ops 路由支持）
+```
+
 ## 5. 异常与边界
 
 ### 场景 5.1: 空数据

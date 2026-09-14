@@ -10,7 +10,7 @@
 6. superseded 状态的 spec 已被合并，永远不要引用它们，使用 superseded_by 指向的文件
 -->
 
-> 最后更新：2026-09-14 | 共 124 个 spec（6 active / 6 draft / 82 completed / 31 superseded / 3 deprecated）
+> 最后更新：2026-09-15 | 共 125 个 spec（6 active / 6 draft / 83 completed / 31 superseded / 3 deprecated）
 
 ## 🔵 Active（当前有效，可直接引用和修改）
 
@@ -43,6 +43,7 @@
 
 | id | title | domain | file |
 |----|-------|--------|------|
+| fix-releases-admin-status | Fix: releases admin 端点鉴权错误统一 500 — requireAdmin 对齐 HttpError 契约 | infra | fix-releases-admin-status.md |
 | fix-processing-stuck | Fix: 录音卡「AI 处理中」— ASR 无超时 + 僵尸记录清扫精细化 | voice | fix-processing-stuck.md |
 | fix-recording-display-latency | Fix: 录音完成到上屏延迟约 2 分钟 — 复用实时 ASR + 完成推送 + 轮询覆盖 | voice | fix-recording-display-latency.md |
 | 134 | 运营仪表盘（Ops Dashboard）— AI-Native Ops Phase 5 | infra | ops-dashboard.md |

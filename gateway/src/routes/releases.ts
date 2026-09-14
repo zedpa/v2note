@@ -3,9 +3,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import type { Router } from "../router.js";
-import { sendJson, sendError, readBody } from "../lib/http-helpers.js";
+import { sendJson, sendError, readBody, HttpError } from "../lib/http-helpers.js";
 import { appReleaseRepo } from "../db/repositories/index.js";
 import { verifyAccessToken } from "../auth/jwt.js";
+import type { AccessTokenPayload } from "../auth/jwt.js";
 import type { IncomingMessage } from "node:http";
 
 const BUNDLES_DIR = join(import.meta.dirname, "../../uploads/bundles");
@@ -13,18 +14,33 @@ const BUNDLES_DIR = join(import.meta.dirname, "../../uploads/bundles");
 // Ensure bundles directory exists
 mkdirSync(BUNDLES_DIR, { recursive: true });
 
-/** Simple admin check: JWT userId must match ADMIN_USER_ID env var */
+/**
+ * 管理员校验：JWT userId 必须等于 ADMIN_USER_ID 环境变量。
+ * 抛 HttpError 由 Router 转换为对应状态码（fix-releases-admin-status）：
+ * 检查顺序对齐 ops.ts checkOpsAccess —
+ *   1. 无 Authorization 头 → 401
+ *   2. JWT 无效/过期 → 401（verifyAccessToken 透传的 JsonWebTokenError 在此转换）
+ *   3. ADMIN_USER_ID 未配置 → 503
+ *   4. userId 非管理员 → 403
+ */
 function requireAdmin(req: IncomingMessage): string {
-  const adminId = process.env.ADMIN_USER_ID;
-  if (!adminId) throw Object.assign(new Error("ADMIN_USER_ID not configured"), { status: 503 });
-
   const authHeader = req.headers["authorization"];
   if (!authHeader?.startsWith("Bearer ")) {
-    throw Object.assign(new Error("Unauthorized"), { status: 401 });
+    throw new HttpError(401, "Unauthorized");
   }
-  const payload = verifyAccessToken(authHeader.slice(7));
+
+  let payload: AccessTokenPayload;
+  try {
+    payload = verifyAccessToken(authHeader.slice(7));
+  } catch {
+    throw new HttpError(401, "Invalid or expired token");
+  }
+
+  const adminId = process.env.ADMIN_USER_ID;
+  if (!adminId) throw new HttpError(503, "ADMIN_USER_ID not configured");
+
   if (payload.userId !== adminId) {
-    throw Object.assign(new Error("Forbidden"), { status: 403 });
+    throw new HttpError(403, "Forbidden");
   }
   return payload.userId;
 }
