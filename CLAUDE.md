@@ -173,9 +173,11 @@ v2note/
 - `docs/pitfalls/ai-hallucination.md` — LLM 输出 ID 校验 / 去重防护
 - `docs/pitfalls/db-lock.md` — Supabase pooler 锁与长事务
 - `docs/pitfalls/migration.md` — DROP TABLE 清理 / 身份迁移全链路
+- `docs/pitfalls/secrets.md` — 密钥硬编码 / `env || "真实key"` fallback / 泄露后标准动作
 
 流程类通用规则保留在本文件：
 - [测试] 禁止同一个 Agent 在同一上下文中既写实现又写 E2E 测试，防止"自我对齐"假绿
+- [密钥] 禁止任何密钥/凭证进入代码库（含 private 仓库、本地脚本）；**禁止 `process.env.X || "真实key"` fallback 写法**（2026-09 DashScope key 被盗事故根因）。pre-commit G0 已强制扫描 staged 文件，泄露后第一动作是**轮换 key**，不是改代码
 - [删除操作] spec 中涉及删除必须明确标注 soft/hard delete，默认 soft
 - [回归] Phase 4 必须跑全量测试，不能只跑当前 feature；回归测试失败优先级高于新 feature 测试失败
 - [流程] Phase 1b spec 审查必须前台等待结果，禁止后台化与实现并行

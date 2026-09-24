@@ -19,6 +19,15 @@
 
 （按时间倒序，新条目添加在此处下方）
 
+### 2026-09-24 [bug] DashScope API Key 硬编码进 git 历史被盗 — 清除 + pre-commit 密钥扫描
+- **spec**：`specs/fix-hardcoded-secret.md`（backport → `process-sdd-guardrails.md` Phase D）
+- **现象**：用户的 DashScope key 被盗用。排查发现 `gateway/scripts/ab-model-test.mjs` 以 `process.env.DASHSCOPE_API_KEY || "sk-真实key"` 的 fallback 形式硬编码了真实 key，随 commit 推送至 GitHub，被扫描机器人收割。
+- **根因**：① 图省事把真实 key 写成环境变量 fallback——**`env || "真实key"` 是本项目确认的第一类密钥泄露反模式**；② 仓库无任何密钥扫描机制，pre-commit 只查流程合规不查内容；③ 误以为"脚本而已/private 仓库没事"。
+- **修复**：① ab-model-test.mjs 改强制读环境变量，缺失即报错退出；② 删除根目录含 legacy anon JWT 的旧版 `test-edge-function.mjs`；③ 新增 `scripts/check-secrets.mjs`（sk-/ghp/JWT/LTAI/PEM 五类规则 + 打码输出 + 占位符/CSS 类名/日志/二进制豁免）接入 sdd-gate G0，node 缺失 fail-closed；④ 沉淀 `docs/pitfalls/secrets.md` + CLAUDE.md [密钥] 规则。全历史扫描确认 sk- 类密钥仅此一处。key 轮换由用户在阿里云控制台完成（进入 git 历史 = 永久泄露，删代码不止血）。
+- **回归测试**：`scripts/check-secrets.test.mjs` — 23 个用例，标注 `regression: fix-hardcoded-secret`（含 sk-proj/sk-ant 格式、CSS 类名误报豁免、token 级 sb_publishable_ 豁免、自扫描防护）
+- **教训**：密钥绝不进代码库（含 private 仓库）；禁止 `env || "真实key"` fallback；泄露后第一动作是**轮换 key**不是改代码；测试名/注释里的假密钥模式也会触发扫描器，构造 fixture 要用字符串拼接。
+- **已提炼**：✅ 写入 CLAUDE.md 已知陷阱（[密钥] 规则）+ `docs/pitfalls/secrets.md`
+
 ### 2026-09-15 [bug] releases admin 端点鉴权错误统一 500 → 对齐 HttpError 契约
 - **spec**：`specs/fix-releases-admin-status.md`（risk: low，全自动 SDD）
 - **根因**：`requireAdmin` 抛 `Object.assign(new Error, {status})`（非 HttpError 实例），Router catch 只认 `instanceof HttpError`，401/403/503 一律降级 500；`verifyAccessToken` 透传的 JWT 错误同样落 500。另存在检查顺序缺陷：先查 ADMIN_USER_ID 配置再验凭证，「未配置 + 无凭证」会错回 503。

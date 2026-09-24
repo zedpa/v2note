@@ -8,7 +8,13 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 
-const API_KEY = process.env.DASHSCOPE_API_KEY || "sk-c3602054629747a79f6c086b19bdc2b8";
+// 密钥强制从环境变量读取（fix-hardcoded-secret：历史上此处硬编码 key 导致泄露被盗）
+const API_KEY = process.env.DASHSCOPE_API_KEY;
+if (!API_KEY) {
+  console.error("错误：未设置 DASHSCOPE_API_KEY 环境变量。");
+  console.error("请先配置后重试，例如：export DASHSCOPE_API_KEY=<your-key>");
+  process.exit(1);
+}
 const BASE_URL = process.env.AI_BASE_URL || "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
 const provider = createOpenAI({ apiKey: API_KEY, baseURL: BASE_URL, name: "dashscope" });

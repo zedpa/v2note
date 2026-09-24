@@ -5,6 +5,7 @@
 # 在 git commit 前运行，阻止违反 SDD 流程的提交。
 #
 # 检查项（仅针对 staged 文件）：
+#   G0. staged 文件内容不得含疑似硬编码密钥（sk-/JWT/LTAI/私钥块）
 #   G1. 业务实现 diff（features/ gateway/src/ 非 test）必须有对应 e2e/*.spec.ts
 #       存在（仓库中任意，不限本次提交）
 #   G2. fix-*.md 标为 completed → 必须同提交 touch backport 指向的主 spec
@@ -29,6 +30,21 @@ STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
 [[ -z "$STAGED" ]] && { echo "无 staged 文件，跳过"; exit 0; }
 
 FAIL=0
+
+# ============ G0. 密钥扫描（fix-hardcoded-secret） ============
+if command -v node >/dev/null 2>&1; then
+  if ! OUT=$(node scripts/check-secrets.mjs --staged 2>&1); then
+    echo -e "${RED}✗ G0${NC} staged 文件中检测到疑似硬编码密钥："
+    echo "$OUT" | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+  else
+    echo -e "${GREEN}✓ G0${NC} 密钥扫描通过"
+  fi
+else
+  echo -e "${RED}✗ G0${NC} 未找到 node，密钥扫描未执行 — 本次提交不受 G0 保护"
+  echo "       安装 node，或用 SDD_SKIP=1 显式旁路"
+  FAIL=$((FAIL + 1))
+fi
 
 # ============ G1. 业务实现 → E2E 必须存在 ============
 BIZ_IMPL=$(echo "$STAGED" | grep -E '^(features/|gateway/src/)' | grep -vE '\.(test|spec)\.' || true)

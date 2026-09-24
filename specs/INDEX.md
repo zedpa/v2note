@@ -10,7 +10,7 @@
 6. superseded 状态的 spec 已被合并，永远不要引用它们，使用 superseded_by 指向的文件
 -->
 
-> 最后更新：2026-09-15 | 共 125 个 spec（6 active / 6 draft / 83 completed / 31 superseded / 3 deprecated）
+> 最后更新：2026-09-24 | 共 126 个 spec（6 active / 6 draft / 84 completed / 31 superseded / 3 deprecated）
 
 ## 🔵 Active（当前有效，可直接引用和修改）
 
@@ -29,6 +29,7 @@
 | 131 | 全局快速捕获 — 闪念胶囊式 App 外录入 | voice | global-quick-capture.md | Phase A 通知栏/B 悬浮气泡/C iOS Shortcuts |
 | fix-gateway-url-mismatch | Fix: 网关 WS/HTTP 端点错配导致录音静默丢失 | infra | fix-gateway-url-mismatch.md | v0.3.1 现网修复 + 加固探针 |
 | fix-coach-mark-block-scroll | Fix: CoachMark 全屏遮罩拦截垂直滑动 + 老用户误触发 | ui | fix-coach-mark-block-scroll.md | overlay 改 touchmove 阈值 + 跳过按钮 + 老用户默认 guide-done |
+
 ## 🟡 Draft（规划中，尚未开始实施）
 
 | id | title | domain | file |
@@ -43,6 +44,7 @@
 
 | id | title | domain | file |
 |----|-------|--------|------|
+| fix-hardcoded-secret | Fix: DashScope key 硬编码泄露 — 清除 + pre-commit 密钥扫描 G0 | infra | fix-hardcoded-secret.md |
 | fix-releases-admin-status | Fix: releases admin 端点鉴权错误统一 500 — requireAdmin 对齐 HttpError 契约 | infra | fix-releases-admin-status.md |
 | fix-processing-stuck | Fix: 录音卡「AI 处理中」— ASR 无超时 + 僵尸记录清扫精细化 | voice | fix-processing-stuck.md |
 | fix-recording-display-latency | Fix: 录音完成到上屏延迟约 2 分钟 — 复用实时 ASR + 完成推送 + 轮询覆盖 | voice | fix-recording-display-latency.md |

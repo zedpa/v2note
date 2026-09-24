@@ -148,6 +148,12 @@ PreToolUse 时按被修改文件路径注入对应陷阱：
 
 ### Phase D：pre-commit 兜底
 
+**D0. 密钥扫描 G0（2026-09-24 增补，来自 fix-hardcoded-secret）**
+- `scripts/check-secrets.mjs` 作为 sdd-gate 的 G0 检查：扫描 staged 文件内容，命中 `sk-` key（含 sk-proj/sk-ant 变体，需 16+ 位连续字母数字尾段以排除 CSS 类名链）/ GitHub PAT / JWT / 阿里云 LTAI / PEM 私钥块则阻断提交
+- 命中输出打码（前 8 字符 + …），不完整回显密钥；node 缺失时 fail-closed 计入违规
+- 豁免：占位符、`sb_publishable_`（token 级）、行内 `secrets-allow` 注释、日志/构建产物/二进制/>1MB 文件
+- 背景：DashScope key 硬编码进 git 历史被盗（sk-c360… 已轮换）。进入 git 历史 = 永久泄露，第一动作是轮换 key 而非改代码；详见 `docs/pitfalls/secrets.md`
+
 **D1. 新增 `scripts/sdd-gate.sh`** 作为 git pre-commit：
 - 若 diff 包含 `features/**` 或 `gateway/src/**`（非 *.test.ts）→ 必须同 commit 或历史 commit 里有对应 `e2e/*.spec.ts`
 - 若 diff 包含 `specs/fix-*.md` 且 status 变为 completed → 必须同 commit touch 其 backport 指向的主 spec

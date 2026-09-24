@@ -51,7 +51,8 @@ for entry in \
   "shared-components|(components/|templates\.ts|prompts/)" \
   "ai-hallucination|(gateway/src/(ai|cognitive|handlers/process|handlers/chat))" \
   "db-lock|(advisory_lock|pg_try|cognitive/wiki-compiler)" \
-  "migration|(supabase/migrations/|auth|deviceId|userId)"; do
+  "migration|(supabase/migrations/|auth|deviceId|userId)" \
+  "secrets|(\.env|gateway/src/ai/|gateway/scripts/|check-secrets)"; do
 
   tag="${entry%%|*}"
   pat="${entry#*|}"
