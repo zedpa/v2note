@@ -1,1 +1,1 @@
-- [E2E Baseline Red](project_e2e_baseline_red.md) — 2026-09-14 全量 E2E 247 tests: 111 passed/59 failed/7 flaky/59 did-not-run，failed 59 与 2026-09-13 基线清单吻合，判定回归前先对比此清单
+- [E2E Baseline Red](project_e2e_baseline_red.md) — 2026-09-15 workers=1 全量 118 passed/63 failed 有效运行；含 429 限流 / cognitive-wiki 共享账号编译炸弹 / 低内存 gateway 崩三个非回归陷阱定性
