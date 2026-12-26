@@ -1,16 +1,17 @@
-import { query, queryOne, execute } from "../pool.js";
+import { query, queryOne, execute, type Queryable } from "../pool.js";
 
 export interface Tag {
   id: string;
   name: string;
 }
 
-export async function upsert(name: string): Promise<Tag> {
+export async function upsert(name: string, client?: Queryable): Promise<Tag> {
   const row = await queryOne<Tag>(
     `INSERT INTO tag (name) VALUES ($1)
      ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
      RETURNING *`,
     [name],
+    client,
   );
   return row!;
 }
@@ -55,11 +56,12 @@ export async function countByRecordId(recordId: string): Promise<number> {
   return parseInt(row?.count ?? "0", 10);
 }
 
-export async function addToRecord(recordId: string, tagId: string): Promise<void> {
+export async function addToRecord(recordId: string, tagId: string, client?: Queryable): Promise<void> {
   await execute(
     `INSERT INTO record_tag (record_id, tag_id) VALUES ($1, $2)
      ON CONFLICT (record_id, tag_id) DO NOTHING`,
     [recordId, tagId],
+    client,
   );
 }
 

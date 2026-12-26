@@ -1,0 +1,35 @@
+{
+  "id": "bc383b1a4c",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 4,
+  "total": 18,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "reason": "All four touch listeners have matching cleanup. Cancellation restores the resting position without committing actions. Dragging resumes from the rendered offset, and closing an open row clears the parent ID. Public props and visuals are preserved. Centralized settling replaces fragile phase and offset mirrors.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

@@ -1,0 +1,83 @@
+@import url("./date-split.css");
+
+[data-date-variant=compose] .split {
+  height:calc(var(--compose-viewport, 100svh) - var(--date-lab-header-height) - 12px);
+  min-height:0;
+}
+[data-date-variant=compose] .split-seam {
+  position:relative;
+  grid-template-columns:38px minmax(0,1fr) 38px;
+  grid-template-areas:"left add right";
+  min-height:46px;
+  background:#2a242b;
+  border-color:#564450;
+  box-shadow:0 5px 19px #17111955;
+  transition:border-radius 200ms, background-color 200ms;
+}
+[data-date-variant=compose] .split-seam > [data-handle]:first-child { grid-area:left; }
+[data-date-variant=compose] .split-seam > [data-handle]:nth-child(3) { grid-area:right; }
+[data-date-variant=compose] [data-add] { grid-area:add; font-size:13px; }
+[data-date-variant=compose] [data-add] small { margin-left:6px; font-size:10px; color:#c5b8bf; font-weight:500; }
+[data-date-variant=compose] .split-seam[data-compose-state] { border-radius:23px; }
+.split-seam[data-compose-state=edit] {
+  display:block;
+  min-height:0;
+}
+[data-date-variant=compose] .split-seam[data-compose-state=edit] > :is([data-handle], [data-add]) { display:none; }
+.split-seam[data-compose-state=record] > [data-add] { opacity:0; }
+.compose-editor {
+  width:100%; min-width:0; margin:0; padding:8px; color:#faeae2;
+  animation:compose-open 220ms cubic-bezier(.2,.8,.25,1) both;
+}
+@keyframes compose-open { from { opacity:0; transform:translateY(-6px) scale(.94); } }
+.compose-caption {
+  display:flex; justify-content:space-between; gap:5px; padding:0 7px 4px;
+  font-size:10px; color:#d9c3c5;
+}
+.compose-caption time { color:#f3bba5; }
+.compose-line {
+  display:grid; grid-template-columns:32px minmax(0,1fr) 32px 34px; align-items:center;
+  gap:4px; min-height:42px; padding:3px; border-radius:99px; background:#17151a;
+}
+.compose-line input {
+  width:100%; min-width:0; padding:4px 2px; border:0; background:transparent;
+  color:#fff8f3; font-size:16px; border-radius:4px;
+}
+.compose-line input::placeholder { color:#b6a6ae; }
+.compose-line button { width:100%; height:34px; font-size:19px; line-height:1; }
+.compose-line [data-send] { background:#f3b8a0; color:#2c2025; font-weight:720; }
+.compose-line [data-send]:hover { background:#ffe0cf; }
+.compose-line [data-send]:disabled { background:#423640; color:#c6abb8; cursor:default; }
+.compose-details {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; max-height:clamp(76px,37vh,230px);
+  max-height:clamp(76px,calc(var(--compose-viewport) - var(--date-lab-header-height) - 320px),230px); overflow:auto;
+  overscroll-behavior:contain; touch-action:pan-y; padding:8px 2px 2px; scrollbar-width:thin;
+}
+.compose-details label { display:grid; min-width:0; gap:3px; font-size:11px; color:#ddc6cc; }
+.compose-details input, .compose-details select {
+  width:100%; min-width:0; height:35px; padding:3px 6px; border:1px solid #685362;
+  border-radius:8px; background:#3b303b; color:#fff7f0; color-scheme:dark; font-size:16px;
+}
+.compose-recorder {
+  grid-area:add; pointer-events:none; display:flex; align-items:center; justify-content:center;
+  gap:10px; padding:5px 0; color:#fee7dc; animation:compose-open 180ms ease both;
+}
+.compose-recorder strong, .compose-recorder small { display:block; white-space:nowrap; }
+.compose-recorder strong { font-size:12px; }
+.compose-recorder small { color:#d9c3ca; font-size:10px; }
+.compose-recorder[data-cancel] strong { color:#ffb1b5; }
+.compose-wave { display:flex; align-items:center; gap:3px; height:23px; }
+.compose-wave i { width:3px; height:17px; border-radius:5px; background:#f5a58e; animation:compose-wave .7s ease-in-out alternate infinite; }
+.compose-wave i:nth-child(even) { height:10px; animation-delay:-.49s; }
+.compose-wave i:nth-child(3n) { height:21px; animation-delay:-.27s; }
+@keyframes compose-wave { from { transform:scaleY(.35); } }
+.compose-flight {
+  position:fixed; z-index:4; pointer-events:none; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  width:21px; height:21px; border-radius:50%; background:#e3a68f; box-shadow:0 4px 14px #1c161f35;
+}
+[data-compose-reduced] .split-seam { transition:none; }
+[data-compose-reduced] .compose-editor, [data-compose-reduced] .compose-recorder, [data-compose-reduced] .compose-wave i { animation:none; }
+@media (max-height:560px) {
+  [data-date-variant=compose] .split-lower { min-height:100px; }
+  [data-date-variant=compose] .split .date-slot { min-height:60px; }
+}

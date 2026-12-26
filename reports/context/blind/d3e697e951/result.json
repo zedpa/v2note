@@ -1,0 +1,35 @@
+{
+  "id": "d3e697e951",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 4,
+  "total": 18,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "reason": "Tracks touch identity, restores settled position on cancellation, and removes all four listeners. Continued drags use the actual starting offset, and closing an open row clears the parent callback. Visuals and public API remain unchanged. Centralized movement and settlement helpers replace phase tracking with distinct live and settled offsets.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

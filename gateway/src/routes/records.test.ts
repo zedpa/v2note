@@ -4,6 +4,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+const tx = vi.hoisted(() => ({ query: vi.fn().mockResolvedValue({}), release: vi.fn() }));
+vi.mock("../db/pool.js", () => ({
+  query: vi.fn().mockResolvedValue([]),
+  getPool: () => ({ connect: async () => tx }),
+}));
+
 // ── Mock 依赖 ──────────────────────────────────────────
 
 vi.mock("../db/repositories/index.js", () => ({
@@ -68,10 +74,12 @@ vi.mock("../cognitive/vocabulary-sync.js", () => ({
   getVocabularyIdForDevice: vi.fn().mockResolvedValue(""),
 }));
 
-import { recordRepo } from "../db/repositories/index.js";
+import { recordRepo, transcriptRepo, summaryRepo, tagRepo } from "../db/repositories/index.js";
 import { processEntry } from "../handlers/process.js";
-import { readBody, sendJson } from "../lib/http-helpers.js";
+import { readBody, sendJson, sendError } from "../lib/http-helpers.js";
 import { registerRecordRoutes } from "./records.js";
+import { transcribeAudioFile } from "../handlers/asr.js";
+import { query as dbQuery } from "../db/pool.js";
 
 // ── 捕获注册的 handler ──────────────────────────────────
 
@@ -221,6 +229,40 @@ describe("records client_id idempotency", () => {
   });
 
   describe("POST /api/v1/records/manual", () => {
+    beforeEach(() => {
+      vi.mocked(transcriptRepo.findByRecordId).mockResolvedValue({ text: "重复文本" } as any);
+      vi.mocked(summaryRepo.findByRecordId).mockResolvedValue({ title: "原有摘要" } as any);
+    });
+
+    it("旧请求只剩空记录时不返回成功，不覆盖原数据", async () => {
+      vi.mocked(readBody).mockResolvedValue({ content: "待保存的原话", client_id: "550e8400-e29b-41d4-a716-446655440113" });
+      vi.mocked(recordRepo.findByClientId).mockResolvedValue({ id: "partial", user_id: "u-1" } as any);
+      vi.mocked(transcriptRepo.findByRecordId).mockResolvedValueOnce(null);
+      await handlers.get("POST /api/v1/records/manual")!({} as any, {} as any, {}, {});
+      expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.anything(), 409);
+      expect(sendJson).not.toHaveBeenCalled();
+      expect(recordRepo.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["原文", "摘要", "标签"])("%s 写入中断时整个录入回滚，不触发云处理", async (part) => {
+      vi.mocked(readBody).mockResolvedValue({ content: "保存一半", useAi: true, tags: ["学习"] });
+      vi.mocked(recordRepo.create).mockResolvedValue({ id: "new" } as any);
+      vi.mocked(tagRepo.upsert).mockResolvedValue({ id: "tag" } as any);
+      const failAt = part === "原文" ? transcriptRepo.create : part === "摘要" ? summaryRepo.create : tagRepo.addToRecord;
+      vi.mocked(failAt).mockRejectedValueOnce(new Error("写入中断"));
+      const handler = handlers.get("POST /api/v1/records/manual")!;
+      await expect(handler({} as any, {} as any, {}, {})).rejects.toThrow("写入中断");
+      expect(tx.query.mock.calls.map(([sql]) => sql)).toEqual(["BEGIN", "ROLLBACK"]);
+      expect(tx.release).toHaveBeenCalledTimes(1);
+      expect(transcriptRepo.create).toHaveBeenCalledWith(expect.objectContaining({ record_id: "new" }), tx);
+      if (part !== "原文") expect(summaryRepo.create).toHaveBeenCalledWith(expect.objectContaining({ record_id: "new" }), tx);
+      if (part === "标签") {
+        expect(tagRepo.upsert).toHaveBeenCalledWith("学习", tx);
+        expect(tagRepo.addToRecord).toHaveBeenCalledWith("new", "tag", tx);
+      }
+      expect(processEntry).not.toHaveBeenCalled();
+      expect(sendJson).not.toHaveBeenCalled();
+    });
     it("should_return_existing_record_when_client_id_already_stored", async () => {
       vi.mocked(readBody).mockResolvedValue({
         client_id: "550e8400-e29b-41d4-a716-446655440003",
@@ -264,7 +306,10 @@ describe("records client_id idempotency", () => {
           client_id: "550e8400-e29b-41d4-a716-446655440111",
           user_id: "u-1",
         }),
+        tx,
       );
+      expect(tx.query.mock.calls.map(([sql]) => sql)).toEqual(["BEGIN", "COMMIT"]);
+      expect(tx.release).toHaveBeenCalledTimes(1);
       expect(sendJson).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
@@ -277,6 +322,7 @@ describe("records client_id idempotency", () => {
 
     // regression: fix-cold-resume-silent-loss · Phase 3 A1 (manual 分支)
     it("should_return_existing_record_when_unique_violation_races_in_manual", async () => {
+      vi.mocked(transcriptRepo.findByRecordId).mockResolvedValueOnce({ text: "并发写入的同一条" } as any);
       vi.mocked(readBody).mockResolvedValue({
         client_id: "550e8400-e29b-41d4-a716-446655440222",
         content: "并发写入的同一条",
@@ -361,6 +407,8 @@ describe("retry-audio process.result push [regression: fix-recording-display-lat
   beforeEach(() => {
     vi.clearAllMocks();
     sendToUserMock.mockReturnValue(true);
+    vi.mocked(dbQuery).mockResolvedValue([{ claim: "2026-12-23 12:00:00.123456+08" }]);
+    tx.query.mockResolvedValue({ rowCount: 1 });
     handlers.clear();
     registerRecordRoutes(fakeRouter as any);
   });
@@ -379,6 +427,46 @@ describe("retry-audio process.result push [regression: fix-recording-display-lat
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
   }
+
+  const retry = () => handlers.get("POST /api/v1/records/:id/retry-audio")!(wavReq(), {}, { id: "rec" }, {});
+  const pending = { id: "rec", user_id: "u-1", status: "pending_retry" };
+  it("拒绝其他账号，且完全不识别、不更改记录", async () => {
+    vi.mocked(recordRepo.findById).mockResolvedValueOnce({ ...pending, user_id: "u-2" } as any);
+    await retry();
+    expect(sendJson).toHaveBeenCalledWith(expect.anything(), expect.anything(), 404);
+    expect(dbQuery).not.toHaveBeenCalled();
+    expect(transcribeAudioFile).not.toHaveBeenCalled();
+  });
+  it("并发补传仅处理一次，另一端保持可重试", async () => {
+    vi.mocked(recordRepo.findById).mockResolvedValue(pending as any);
+    vi.mocked(dbQuery).mockResolvedValueOnce([{ claim: "stamp" }]).mockResolvedValueOnce([]);
+    await Promise.all([retry(), retry()]);
+    expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.anything(), 503);
+    expect(transcribeAudioFile).toHaveBeenCalledTimes(1);
+    expect(transcriptRepo.create).toHaveBeenCalledTimes(1);
+    expect(transcriptRepo.create).toHaveBeenCalledWith(expect.objectContaining({ record_id: "rec" }), tx);
+    expect(tx.query).toHaveBeenCalledWith(expect.stringContaining("updated_at = $3"), ["rec", "u-1", "stamp"]);
+    expect(processEntry).toHaveBeenCalledTimes(1);
+  });
+  it("转写返回空内容时只能释放自己的认领，不得返回成功", async () => {
+    vi.mocked(recordRepo.findById).mockResolvedValueOnce(pending as any);
+    vi.mocked(transcribeAudioFile).mockResolvedValueOnce(" ");
+    await retry();
+    expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.anything(), 500);
+    expect(dbQuery).toHaveBeenLastCalledWith(expect.stringContaining("SET status = 'pending_retry'"),
+      ["rec", "u-1", "2026-12-23 12:00:00.123456+08"]);
+    expect(transcriptRepo.create).not.toHaveBeenCalled();
+    expect(processEntry).not.toHaveBeenCalled();
+  });
+  it("已成功的补传回放保存的原文，缺原文时不误报", async () => {
+    vi.mocked(recordRepo.findById).mockResolvedValue({ ...pending, status: "processing" } as any);
+    vi.mocked(transcriptRepo.findByRecordId).mockResolvedValueOnce({ text: "原话" } as any).mockResolvedValueOnce(null);
+    await retry();
+    expect(sendJson).toHaveBeenCalledWith(expect.anything(), { recordId: "rec", transcript: "原话" });
+    await retry();
+    expect(sendError).toHaveBeenCalledWith(expect.anything(), expect.anything(), 503);
+    expect(transcribeAudioFile).not.toHaveBeenCalled();
+  });
 
   it("should_push_process_result_to_user_when_process_entry_completes", async () => {
     // 场景 2.1：processEntry 成功 → 向该用户的活跃 WS 推送 process.result

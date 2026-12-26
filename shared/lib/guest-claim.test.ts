@@ -208,6 +208,18 @@ describe("guest-claim [regression: fix-cold-resume-silent-loss Phase 8]", () => 
     expect(await captureStore.get(c2.localId)).toBeNull();
   });
 
+  it("keeps deferred entries with their original owner and triggers no sync", async () => {
+    const original = await captureStore.create({
+      kind: "diary", text: "仅原账号", audioLocalId: null,
+      sourceContext: "fab", forceCommand: false, notebook: null, userId: "u-old",
+    });
+    const triggerSync = vi.fn();
+    const before = await captureStore.get(original.localId);
+    await resolveConflict("defer-to-original", [original], { triggerSync });
+    expect(await captureStore.get(original.localId)).toEqual(before);
+    expect(triggerSync).not.toHaveBeenCalled();
+  });
+
   it("should_mark_awaiting_original_account_when_push_to_original", async () => {
     const c = await captureStore.create({
       kind: "diary", text: "o", audioLocalId: null,

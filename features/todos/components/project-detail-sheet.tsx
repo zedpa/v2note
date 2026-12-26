@@ -3,6 +3,7 @@
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription,
 } from "@/components/ui/sheet";
+import { setToastModalHost } from "@/components/ui/sonner";
 import type { ProjectGroup, TodoDTO } from "../lib/todo-types";
 import type { ProjectColor } from "../lib/project-colors";
 import { SwipeableTaskItem } from "./swipeable-task-item";
@@ -13,7 +14,7 @@ interface ProjectDetailSheetProps {
   color: ProjectColor;
   open: boolean;
   onClose: () => void;
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => void | Promise<boolean>;
   onPress: (todo: TodoDTO) => void;
   onAdd: (parentId?: string) => void;
   onPostpone: (id: string) => void;
@@ -44,6 +45,7 @@ export function ProjectDetailSheet({
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
       <SheetContent side="bottom" className="h-[85vh] rounded-t-2xl p-0">
+        <div ref={setToastModalHost} />
         <SheetHeader className="sr-only">
           <SheetTitle>{title}</SheetTitle>
           <SheetDescription>项目待办详情</SheetDescription>

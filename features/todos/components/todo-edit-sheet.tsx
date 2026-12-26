@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import {
   Calendar, Clock, Trash2, Sparkles,
 } from "lucide-react";
@@ -20,6 +21,8 @@ interface TodoEditSheetProps {
   open: boolean;
   onClose: () => void;
   onUpdated?: () => void;
+  onUpdate?: (id: string, fields: Parameters<typeof updateTodo>[1]) => Promise<boolean>;
+  onRemove?: (id: string) => boolean;
   onAskAI?: (message: string) => void;
 }
 
@@ -33,7 +36,7 @@ const DURATION_OPTIONS = [
 import { REMINDER_OPTIONS } from "../lib/reminder-options";
 
 
-export function TodoEditSheet({ todo, open, onClose, onUpdated, onAskAI }: TodoEditSheetProps) {
+export function TodoEditSheet({ todo, open, onClose, onUpdated, onUpdate, onRemove, onAskAI }: TodoEditSheetProps) {
   const [text, setText] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -146,7 +149,11 @@ export function TodoEditSheet({ todo, open, onClose, onUpdated, onAskAI }: TodoE
 
       const hasChanges = Object.keys(updates).length > 0;
       if (hasChanges) {
-        await updateTodo(todo.id, updates);
+        if (onUpdate) {
+          if (!await onUpdate(todo.id, updates)) return;
+        } else {
+          await updateTodo(todo.id, updates);
+        }
       }
 
       // 仅在有实际变更时触发日历/闹钟 Intent（避免无修改保存弹出系统 App）
@@ -176,17 +183,27 @@ export function TodoEditSheet({ todo, open, onClose, onUpdated, onAskAI }: TodoE
 
       onUpdated?.();
       onClose();
+    } catch {
+      toast.error("保存失败，请重试");
     } finally {
       setSaving(false);
     }
-  }, [todo, text, date, time, duration, priority, reminderBefore, reminderTypes, saving, onUpdated, onClose]);
+  }, [todo, text, date, time, duration, priority, reminderBefore, reminderTypes, saving, onUpdate, onUpdated, onClose]);
 
   const handleDelete = useCallback(async () => {
-    if (!todo) return;
-    await deleteTodo(todo.id);
-    onUpdated?.();
-    onClose();
-  }, [todo, onUpdated, onClose]);
+    if (!todo || saving) return;
+    try {
+      if (onRemove) {
+        if (!onRemove(todo.id)) return;
+      } else {
+        await deleteTodo(todo.id);
+        onUpdated?.();
+      }
+      onClose();
+    } catch {
+      toast.error("删除失败，请重试");
+    }
+  }, [todo, saving, onRemove, onUpdated, onClose]);
 
   if (!open || !todo) return null;
 
@@ -207,11 +224,13 @@ export function TodoEditSheet({ todo, open, onClose, onUpdated, onAskAI }: TodoE
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            className="flex-1 bg-transparent text-[22px] font-semibold text-foreground placeholder:text-muted-foreground/40 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[22px] font-semibold text-foreground placeholder:text-muted-foreground/40 focus:outline-none"
           />
           <button
             onClick={handleDelete}
-            className="mt-1 rounded-full p-2 text-muted-foreground/40 transition-colors hover:bg-muted/60 hover:text-red-400 active:text-red-500"
+            aria-label="删除待办"
+            disabled={saving}
+            className="mt-1 shrink-0 rounded-full p-2 text-muted-foreground/40 transition-colors hover:bg-muted/60 hover:text-red-400 active:text-red-500"
           >
             <Trash2 className="h-[18px] w-[18px]" />
           </button>

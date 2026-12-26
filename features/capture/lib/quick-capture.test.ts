@@ -49,6 +49,7 @@ function mockStore() {
       };
     }),
     update: vi.fn(),
+    updateIf: vi.fn(),
     get: vi.fn(),
     listUnsynced: vi.fn(),
     listByKind: vi.fn(),

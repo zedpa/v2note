@@ -8,6 +8,7 @@ import { today, toLocalDate } from "../lib/tz.js";
 function ensureTz(ts: string | undefined | null): string | undefined | null {
   if (ts === undefined || ts === null) return ts;
   if (/[+-]\d{2}:\d{2}$/.test(ts) || /Z$/i.test(ts)) return ts;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ts)) return `${ts}T00:00:00+08:00`;
   return `${ts}+08:00`;
 }
 
@@ -88,6 +89,8 @@ export function registerTodoRoutes(router: Router) {
 
   // Update todo
   router.patch("/api/v1/todos/:id", async (req, res, params) => {
+    const userId = getUserId(req);
+    if (!userId) { sendError(res, "Unauthorized", 401); return; }
     const body = await readBody<{
       text?: string;
       done?: boolean;
@@ -120,10 +123,9 @@ export function registerTodoRoutes(router: Router) {
       ).toISOString();
     }
 
-    await todoRepo.update(params.id, updateFields);
-    // scheduled_start 变更时重算 reminder_at（处理只改时间未传 reminder_before 的场景）
-    if (body.scheduled_start !== undefined && body.reminder_before === undefined) {
-      await todoRepo.recalcReminderAt(params.id);
+    if (!await todoRepo.updateByUser(params.id, userId, updateFields)) {
+      sendError(res, "Todo not found", 404);
+      return;
     }
     // todo 完成时触发双向一致性：降低 Strike salience
     if (body.done === true) {
@@ -156,10 +158,7 @@ export function registerTodoRoutes(router: Router) {
               if (newTimePart) sync.scheduled_start = `${instanceDate}T${newTimePart}`;
             }
             if (Object.keys(sync).length > 0) {
-              await todoRepo.update(instance.id, sync);
-              if (sync.scheduled_start || sync.reminder_before !== undefined) {
-                await todoRepo.recalcReminderAt(instance.id);
-              }
+              await todoRepo.updateByUser(instance.id, userId, sync);
             }
           }
         }
@@ -172,8 +171,13 @@ export function registerTodoRoutes(router: Router) {
   });
 
   // Delete todo
-  router.delete("/api/v1/todos/:id", async (_req, res, params) => {
-    await todoRepo.del(params.id);
+  router.delete("/api/v1/todos/:id", async (req, res, params) => {
+    const userId = getUserId(req);
+    if (!userId) { sendError(res, "Unauthorized", 401); return; }
+    if (!await todoRepo.deleteByUser(params.id, userId)) {
+      sendError(res, "Todo not found", 404);
+      return;
+    }
     sendJson(res, { ok: true });
   });
 }

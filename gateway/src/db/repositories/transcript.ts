@@ -1,4 +1,5 @@
 import { query, queryOne } from "../pool.js";
+import type { Queryable } from "../pool.js";
 
 export interface Transcript {
   id: string;
@@ -39,18 +40,21 @@ export async function update(recordId: string, fields: { text?: string; language
  * 查找近 N 秒内同用户/设备是否已有相同内容的记录（幂等性去重）。
  */
 export async function findRecentByContent(
-  ownerIdOrDevice: string,
+  ownerId: string,
   content: string,
   withinSeconds: number,
+  ownerColumn: "user_id" | "device_id",
+  client?: Queryable,
 ): Promise<{ record_id: string } | null> {
   return queryOne<{ record_id: string }>(
     `SELECT t.record_id FROM transcript t
      JOIN record r ON r.id = t.record_id
-     WHERE (r.user_id = $1 OR r.device_id = $1)
+     WHERE r.${ownerColumn === "user_id" ? "user_id" : "device_id"} = $1
        AND t.text = $2
        AND t.created_at > NOW() - INTERVAL '1 second' * $3
      LIMIT 1`,
-    [ownerIdOrDevice, content, withinSeconds],
+    [ownerId, content, withinSeconds],
+    client,
   );
 }
 
@@ -58,10 +62,11 @@ export async function create(fields: {
   record_id: string;
   text: string;
   language?: string;
-}): Promise<Transcript> {
+}, client?: Queryable): Promise<Transcript> {
   const row = await queryOne<Transcript>(
     `INSERT INTO transcript (record_id, text, language) VALUES ($1, $2, $3) RETURNING *`,
     [fields.record_id, fields.text, fields.language ?? null],
+    client,
   );
   return row!;
 }

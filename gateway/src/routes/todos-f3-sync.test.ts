@@ -7,6 +7,7 @@
  * - scheduled_start 同步时保留实例的日期部分，只替换时间部分
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { toLocalDate } from "../lib/tz.js";
 
 // ── Mock DB ──
 const mockQuery = vi.fn();
@@ -138,7 +139,7 @@ describe("F3: 模板修改同步今日未完成实例", () => {
       const instanceScheduledStart = "2026-04-24T08:00:00+08:00";
       const newTemplateStart = "2026-04-24T09:30:00+08:00";
 
-      const instanceDate = instanceScheduledStart.split("T")[0];
+      const instanceDate = toLocalDate(instanceScheduledStart);
       const newTimePart = newTemplateStart.split("T")[1];
       const syncedStart = `${instanceDate}T${newTimePart}`;
 
@@ -147,10 +148,10 @@ describe("F3: 模板修改同步今日未完成实例", () => {
 
     it("should_preserve_instance_date_when_template_time_changes", () => {
       // 边界：模板日期 != 实例日期时，实例日期应保持不变
-      const instanceScheduledStart = "2026-04-24T08:00:00+08:00"; // 实例在4月24日
+      const instanceScheduledStart = "2026-04-23T16:00:00Z"; // 上海时间 4 月 24 日零点
       const newTemplateStart = "2026-04-20T09:00:00+08:00"; // 模板显示4月20日
 
-      const instanceDate = instanceScheduledStart.split("T")[0];
+      const instanceDate = toLocalDate(instanceScheduledStart);
       const newTimePart = newTemplateStart.split("T")[1];
       const syncedStart = `${instanceDate}T${newTimePart}`;
 

@@ -11,6 +11,7 @@ import type {
   CaptureCreateInput,
 } from "@/shared/lib/capture-store";
 import { captureStore } from "@/shared/lib/capture-store";
+import { readCaptureCloudChoice } from "@/shared/lib/capture-cloud-choice";
 
 /** 录音时长上限（秒） */
 export const MAX_RECORDING_DURATION_SEC = 5 * 60; // 5 分钟
@@ -71,6 +72,11 @@ export async function saveTextCapture(
     notebook: null,
     userId: input.userId,
     guestBatchId: input.userId === null ? (input.guestBatchId ?? null) : null,
+    textCapture: {
+      context: "diary",
+      excerpt: false,
+      cloudGrant: readCaptureCloudChoice(input.userId)?.grant ?? null,
+    },
   };
 
   const saved = await store.create(createInput);
@@ -95,6 +101,7 @@ export interface SaveVoiceCaptureInput {
   sourceContext: CaptureSource;
   userId: string | null;
   guestBatchId?: string | null;
+  recordingCloudGrant?: string | null;
 }
 
 export interface SaveVoiceCaptureResult {
@@ -145,6 +152,7 @@ export async function saveVoiceCapture(
     notebook: null,
     userId: input.userId,
     guestBatchId: input.userId === null ? (input.guestBatchId ?? null) : null,
+    recordingCloudGrant: input.recordingCloudGrant ?? null,
     audioBlob: {
       pcmData,
       duration: roundedDuration,

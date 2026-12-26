@@ -36,8 +36,6 @@ jobs:
 
       - name: Type check (frontend)
         run: npx tsc --noEmit
-        # 已知有 test 文件的 TS1501 错误，暂不阻断
-        continue-on-error: true
 
       - name: Install gateway dependencies
         run: cd gateway && pnpm install --frozen-lockfile
@@ -96,3 +94,50 @@ jobs:
 
       - name: Run pitfall linter
         run: npx tsx scripts/pitfall-lint.ts
+
+  repository-contracts:
+    name: Repository Contracts & Browser Lab
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check repository contracts
+        env:
+          CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -n "$CONTRACT_BASE" && ! "$CONTRACT_BASE" =~ ^0+$ ]]; then
+            pnpm contracts --base "$CONTRACT_BASE"
+          else
+            pnpm contracts
+          fi
+
+      - name: Test repository contracts
+        run: pnpm contracts:test
+
+      - name: Build static previews
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+        run: pnpm lab:build
+
+      - name: Install Chrome
+        run: pnpm exec playwright install --with-deps chrome
+
+      - name: Test lab behavior in Chrome
+        run: pnpm lab:test

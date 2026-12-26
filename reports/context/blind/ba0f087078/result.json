@@ -1,0 +1,35 @@
+{
+  "id": "ba0f087078",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 4,
+  "total": 18,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "reason": "Tracks touch identity, handles cancellation without committing actions, and removes all four listeners. Drags resume from the rendered offset, and settling synchronizes with parent open state and callbacks. Visuals and public API are preserved. Centralized settlement replaces redundant phase and offset refs.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

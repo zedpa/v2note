@@ -1,0 +1,28 @@
+// Capacitor sync regenerates its settings using the installed package paths.
+rootProject.children.each { descriptor ->
+    def originalDir = descriptor.projectDir
+    def path = originalDir.path.replace('\\', '/')
+    def packagePath = path =~ /\/node_modules\/\.pnpm\/[^\/]+\/node_modules\/(.+)$/
+    if (!originalDir.isDirectory() && packagePath.find()) {
+        descriptor.projectDir = new File(settingsDir.parentFile, "node_modules/${packagePath.group(1)}")
+    }
+
+    def buildFile = new File(descriptor.projectDir, 'build.gradle')
+    if (descriptor.name == 'app' || !buildFile.isFile()) return
+
+    // AGP 9 rejects the legacy template even when configuring a debug build.
+    def source = buildFile.getText('UTF-8')
+    def compatible = source.replace("getDefaultProguardFile('proguard-android.txt')",
+        "getDefaultProguardFile('proguard-android-optimize.txt')")
+    if (source == compatible) return
+
+    def generated = new File(settingsDir, ".gradle/capacitor-compat/${descriptor.name}.gradle")
+    generated.parentFile.mkdirs()
+    if (!generated.isFile() || generated.getText('UTF-8') != compatible) {
+        def temporary = java.nio.file.Files.createTempFile(generated.parentFile.toPath(), descriptor.name, '.tmp')
+        java.nio.file.Files.writeString(temporary, compatible)
+        java.nio.file.Files.move(temporary, generated.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+    descriptor.buildFileName = descriptor.projectDir.toPath().toAbsolutePath().normalize()
+        .relativize(generated.toPath().toAbsolutePath().normalize()).toString()
+}

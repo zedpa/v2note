@@ -1,0 +1,51 @@
+.split { --split-row:44px; --paper:#faf7f2; display:flex; flex-direction:column; height:calc(100svh - var(--date-lab-header-height) - 12px); min-height:430px; gap:7px; }
+.split button { -webkit-tap-highlight-color:transparent; }
+.split-upper, .split-lower { background:var(--paper); border:1px solid #e2d9d0; border-radius:25px; }
+.split-upper { position:relative; flex:none; padding:12px 16px 8px; touch-action:none; user-select:none; box-shadow:0 6px 18px #0002; }
+.split-caption, .split-monthline, .split-dayline { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.split-caption > span { color:#534946; font-size:12px; font-weight:650; }
+.split button[data-today] { min-width:40px; min-height:27px; padding:2px 8px; border:1px solid #e8d9cc; border-radius:99px; background:#f4e9df; color:#944b34; font-size:11px; }
+.split-monthline { margin-top:6px; }
+.split-monthline h1 { margin:0; color:#28201d; font:700 24px/1.18 "Songti SC",SimSun,serif; letter-spacing:.02em; }
+.split-arrows { display:flex; }
+.split-arrows button { width:34px; height:34px; border:0; background:transparent; color:#5a4b47; border-radius:50%; font-size:22px; }
+.split-arrows button:hover { background:#f0e7de; }
+.split-weekdays, .split-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); text-align:center; }
+.split-weekdays { padding-top:3px; color:#82766f; font-size:10px; }
+.split-calendar { height:var(--split-row); position:relative; overflow:hidden; }
+.split-days { position:absolute; inset:0 0 auto; grid-auto-rows:var(--split-row); will-change:transform; }
+.split-days button { display:grid; grid-template-rows:1fr 5px; place-items:center; border:0; padding:2px 0 1px; background:transparent; color:#372d2b; font-size:13px; }
+.split-days button:not([data-week]) { opacity:var(--other-opacity,0); }
+.split-days button[data-adjacent] { color:#887d75; }
+.split-days button span { display:grid; place-items:center; border-radius:50%; width:28px; height:28px; }
+.split-days button:hover span { background:#eee3da; }
+.split-days button[data-current] span { color:#a84d32; box-shadow:inset 0 0 0 1px #d9aa95; }
+.split-days button[aria-pressed=true] span { color:white; background:#ba573a; box-shadow:none; font-weight:650; }
+.split-days button[data-busy] i { width:3px; height:3px; border-radius:50%; background:#aa7966; }
+.split-paper-grip, .split-lower-grip i { display:block; width:28px; height:3px; border-radius:4px; background:#d8cec4; }
+.split-paper-grip { margin:3px auto 0; }
+.split-seam { display:grid; grid-template-columns:52px 1fr 52px; min-height:42px; flex:none; border:1px solid #413b44; border-radius:99px; background:#25232b; touch-action:none; user-select:none; }
+.split-seam button { border:0; border-radius:99px; color:#f8eee9; background:transparent; font-size:12px; }
+.split-seam button:hover { background:#38333c; }
+.split-seam button[data-handle] { display:grid; place-items:center; cursor:ns-resize; }
+.split-seam [data-handle] i { width:15px; height:8px; border-block:1px solid #a69aa5; }
+.split-seam [data-add] { font-weight:650; }
+.split-seam [data-add] span { margin-right:3px; color:#f1b7a0; }
+.split-lower { display:flex; min-height:130px; flex:1; flex-direction:column; overflow:hidden; box-shadow:0 8px 21px #0003; }
+.split-shoulder { position:relative; padding:0 16px 8px; touch-action:none; user-select:none; }
+.split-lower-grip { display:grid; place-items:center; margin:auto; width:70px; height:18px; border:0; background:transparent; cursor:ns-resize; }
+.split-dayline h2 { margin:0; font-weight:670; font-size:15px; }
+.split-dayline span { color:#796f68; font-size:11px; white-space:nowrap; }
+.split-timeline { padding:0 16px 9px; flex:1; }
+.split .date-slot { min-height:clamp(69px,11svh,104px); padding-block:9px; }
+.split .date-task-card { min-height:clamp(50px,8.6svh,77px); }
+.split .date-task-card strong { font-size:15px; }
+.split .date-task-card small, .split .date-slot time { font-size:11px; }
+@media (min-height:790px) {
+  .split { --split-row:48px; }
+  .split-days button span { width:32px; height:32px; }
+}
+@media (max-height:650px) {
+  .split { --split-row:34px; }
+  .split-days button span { width:25px; height:25px; }
+}

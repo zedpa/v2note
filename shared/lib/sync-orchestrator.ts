@@ -33,6 +33,7 @@ import {
   markGatewayUnreachable as defaultMarkGatewayUnreachable,
 } from "./gateway-health";
 import { getGatewayHttpUrl } from "./gateway-url";
+import { canProcessCaptureInCloud } from "./capture-cloud-choice";
 
 export interface PushResult {
   serverId: string;
@@ -47,6 +48,8 @@ export type PushError = {
 };
 
 export interface SyncOrchestratorOptions {
+  /** 真实入口必须有逐条录入的云端授权，旧日记仍保留本机。 */
+  requireDiaryCloudGrant?: boolean;
   /**
    * 刷新 auth token。
    * C2 修复：返回 subject（用户 id），用于按账号隔离 401 计数。
@@ -161,6 +164,20 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
     ensureSessionInFlight: null,
   };
 
+  function isCloudCapturePushable(record: CaptureRecord): boolean {
+    if (record.textCapture) {
+      return record.textCapture.context === "diary" &&
+        record.userId === getCurrentUser()?.id &&
+        canProcessCaptureInCloud(record.userId, record.textCapture.cloudGrant);
+    }
+    if (record.recordingCloudGrant !== undefined) {
+      return record.userId === getCurrentUser()?.id &&
+        canProcessCaptureInCloud(record.userId, record.recordingCloudGrant);
+    }
+    if (opts.requireDiaryCloudGrant && record.kind === "diary") return false;
+    return true;
+  }
+
   /**
    * 单飞：确保 auth + ws 就绪。
    *
@@ -233,7 +250,7 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
     try {
       // C2: subject_mismatch → 保持 captured，**不**增加 retryCount，不标 failed。
       // 等账号回切时再推送；当前 session 无权限处理此条。
-      if (code === "subject_mismatch") {
+      if (code === "subject_mismatch" || code === "cloud_choice_changed") {
         try {
           await captureStore.update(record.localId, {
             syncStatus: "captured",
@@ -243,6 +260,19 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
         } catch (e) {
           if (e instanceof CaptureNotFoundError) return;
           throw e;
+        }
+        return;
+      }
+
+      if (record.textCapture && status !== 401 && code !== "auth") {
+        await captureStore.update(record.localId, {
+          syncStatus: "failed",
+          lastError: err.message,
+          retryCount,
+          syncingAt: null,
+        });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("capture:updated", { detail: { localId: record.localId } }));
         }
         return;
       }
@@ -389,18 +419,11 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
             }
           }
 
-          // §8：懒绑定完成后，若 session 不 OK 则退出等待下次触发
-          // （online / visibility / auth:user-changed / ws:open / pageshow）
-          if (!sessionOk) {
-            log(
-              "warn",
-              "[sync] session not ready; lazy-bind done, will retry on next trigger",
-            );
-            break;
-          }
-
           const pushable = unsynced
             .filter((r) => r.userId !== null)
+            // 普通文字使用 HTTP，WS 异常时仍可提交。
+            .filter((r) => sessionOk || r.textCapture?.context === "diary" || !!r.recordingCloudGrant)
+            .filter(isCloudCapturePushable)
             .filter((r) => !state.inFlightLocalIds.has(r.localId))
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
@@ -429,6 +452,7 @@ export function createSyncOrchestrator(opts: SyncOrchestratorOptions) {
               // 其他路径已同步 → 跳过
               continue;
             }
+            if (!isCloudCapturePushable(fresh)) continue;
 
             state.inFlightLocalIds.add(record.localId);
             try {

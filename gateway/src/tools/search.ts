@@ -7,7 +7,7 @@
 
 import { recordRepo, summaryRepo, memoryRepo, aiDiaryRepo } from "../db/repositories/index.js";
 import { query as dbQuery } from "../db/pool.js";
-import { today as tzToday, daysAgo, daysLater, toLocalDate, toLocalDateTime, dayRange } from "../lib/tz.js";
+import { today as tzToday, daysAgo, daysLater, toLocalDate, toLocalDateTime, dayRange, resolveCalendarDate } from "../lib/tz.js";
 import type { SearchParams, SearchResultItem, SearchFilters } from "./types.js";
 
 interface SearchContext {
@@ -75,7 +75,7 @@ function resolveDate(dateStr: string): string | null {
   if (dateStr === "today") result = tzToday();
   else if (dateStr === "tomorrow") result = daysLater(1);
   else if (dateStr === "yesterday") result = daysAgo(1);
-  else if (/^\d{4}-\d{2}-\d{2}/.test(dateStr)) result = dateStr.split("T")[0];
+  else result = resolveCalendarDate(dateStr);
   console.log(`[search] resolveDate("${dateStr}") → ${result}`);
   return result;
 }

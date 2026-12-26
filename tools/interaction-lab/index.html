@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5efe5">
+  <title>待办滑动 · 念念有路</title>
+  <link rel="stylesheet" href="./lab.css">
+  <script type="module" src="./lab.mjs"></script>
+</head>
+<body>
+  <main class="lab">
+    <header class="masthead">
+      <a href="/studio" target="_top" style="display:inline-block;padding:8px 0;color:var(--accent);font-size:12px;text-decoration:none">← 返回交互实验室</a>
+      <p class="imprint">念念有路 <span aria-hidden="true">/</span> 交互实验室</p>
+      <h1>待办滑动</h1>
+      <div class="terrain" aria-hidden="true"></div>
+    </header>
+    <fieldset class="modes">
+      <legend>选择手感</legend>
+      <div class="mode-options">
+        <label><input type="radio" name="mode" value="soft" checked><span>轻柔</span></label>
+        <label><input type="radio" name="mode" value="crisp"><span>利落</span></label>
+        <label><input type="radio" name="mode" value="playful"><span>弹趣</span></label>
+      </div>
+    </fieldset>
+    <section class="demo" aria-label="待办演示">
+      <p class="gesture-guide" id="gesture-guide"><span>右滑正文完成</span><span>左滑展开推迟与删除</span></p>
+      <div id="sample" aria-describedby="gesture-guide" role="group" aria-label="今日待办">
+        <div class="sample-slot"><div data-sample-row></div></div>
+        <div class="sample-slot"><div data-sample-row></div></div>
+      </div>
+      <div class="demo-foot">
+        <p id="notice" role="status" aria-atomic="true"></p>
+        <button id="undo" type="button" hidden>撤销</button>
+        <button id="reset" type="button">重置</button>
+      </div>
+    </section>
+    <fieldset class="settings">
+      <legend>反馈设置</legend>
+      <div class="setting-options">
+        <label><input id="sound" type="checkbox" role="switch" checked><span>音效</span></label>
+        <label><input id="haptics" type="checkbox" role="switch" checked aria-describedby="haptics-note"><span>触感</span></label>
+        <label><input id="reduced" type="checkbox" role="switch"><span>减少动态</span></label>
+        <label class="simulated-recording"><input id="recording" type="checkbox" role="switch" aria-describedby="recording-note"><span>模拟录音</span></label>
+      </div>
+      <p id="recording-note">模拟录音会暂停音效和触感，无麦克风调用。</p>
+      <p id="haptics-note">浏览器振动取决于设备支持，仅供预览。</p>
+    </fieldset>
+  </main>
+</body>
+</html>

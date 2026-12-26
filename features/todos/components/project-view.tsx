@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo } from "react";
 import type { ProjectGroup, TodoDTO } from "../lib/todo-types";
 import { getProjectColor } from "../lib/project-colors";
 import { ProjectCard } from "./project-card";
@@ -9,7 +9,7 @@ import { ProjectDetailSheet } from "./project-detail-sheet";
 
 interface ProjectViewProps {
   projectGroups: ProjectGroup[];
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => void | Promise<boolean>;
   onPress: (todo: TodoDTO) => void;
   onCreate: (params: {
     text: string;
@@ -38,20 +38,26 @@ export function ProjectView({
 }: ProjectViewProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [createParentId, setCreateParentId] = useState<string | undefined>();
-  const [detailGroup, setDetailGroup] = useState<ProjectGroup | null>(null);
+  const [detailProjectId, setDetailProjectId] = useState<string | null | undefined>();
   const [detailColorIndex, setDetailColorIndex] = useState(0);
 
+
+  const detailGroup = detailProjectId === undefined ? null
+    : projectGroups.find((group) => (group.project?.id ?? null) === detailProjectId)
+      ?? (detailProjectId === null
+        ? { project: null, tasks: [], pendingCount: 0, doneCount: 0, isInbox: true }
+        : null);
 
   const handleAdd = useCallback((parentId?: string) => {
     setCreateParentId(parentId);
     // 先关闭详情页，避免 z-index 层叠导致创建面板被遮挡
-    setDetailGroup(null);
+    setDetailProjectId(undefined);
     setCreateOpen(true);
   }, []);
 
   const handleHeaderPress = useCallback(
     (group: ProjectGroup, colorIndex: number) => {
-      setDetailGroup(group);
+      setDetailProjectId(group.project?.id ?? null);
       setDetailColorIndex(colorIndex);
     },
     [],
@@ -144,7 +150,7 @@ export function ProjectView({
         group={detailGroup}
         color={getProjectColor(detailColorIndex)}
         open={detailGroup !== null}
-        onClose={() => setDetailGroup(null)}
+        onClose={() => setDetailProjectId(undefined)}
         onToggle={onToggle}
         onPress={onPress}
         onAdd={handleAdd}

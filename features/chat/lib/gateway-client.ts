@@ -22,7 +22,7 @@ export interface LocalConfigPayload {
 
 export type GatewayMessage =
   | { type: "auth"; payload: { token: string } }
-  | { type: "process"; payload: { text: string; recordId?: string; sourceContext?: string; localConfig?: LocalConfigPayload } }
+  | { type: "process"; payload: { text: string; recordId?: string; sourceContext?: string; localConfig?: LocalConfigPayload; client_id?: string } }
   | {
       type: "chat.start";
       payload: {
@@ -44,6 +44,7 @@ export type GatewayMessage =
   | { type: "todo.refine"; payload: { commands: any[]; modificationText: string } };
 
 export type GatewayResponse =
+  | { type: "auth.ok"; payload: { userId: string } }
   | { type: "process.result"; payload: Record<string, unknown> }
   | { type: "chat.chunk"; payload: { text: string; client_id?: string } }
   | { type: "chat.done"; payload: { full_text: string; text?: string; client_id?: string; cached?: boolean } }
@@ -80,7 +81,7 @@ export type GatewayWsStatus = "connecting" | "open" | "closed";
 type StatusHandler = (s: GatewayWsStatus) => void;
 
 import { getGatewayWsUrl } from "@/shared/lib/gateway-url";
-import { getAccessToken, logout as authLogout, onAuthEvent } from "@/shared/lib/auth";
+import { getAccessToken, getCurrentUser, logout as authLogout, onAuthEvent } from "@/shared/lib/auth";
 import {
   PendingControlFramesQueue,
   type ControlFrameType,
@@ -111,6 +112,7 @@ export class GatewayClient {
   private handlers = new Set<MessageHandler>();
   private reconnectTimer: NodeJS.Timeout | null = null;
   private _connected = false;
+  private socketUserId: string | null = null;
   private _connectPromise: Promise<void> | null = null;
   private pendingMessages: GatewayMessage[] = [];
   private pendingBinaryData: ArrayBuffer[] = [];
@@ -174,6 +176,7 @@ export class GatewayClient {
 
     this._connectPromise = new Promise<void>((resolve) => {
       try {
+        this.socketUserId = null;
         this.ws = new WebSocket(getGatewayWsUrl());
         this._emitStatus("connecting");
 
@@ -215,12 +218,22 @@ export class GatewayClient {
         this.ws.onmessage = (event) => {
           try {
             const msg: GatewayResponse = JSON.parse(event.data);
+            if (msg.type === "auth.ok") {
+              this.socketUserId = msg.payload.userId;
+              return;
+            }
+            if (
+              msg.type === "process.result" &&
+              msg.payload.client_id &&
+              this.socketUserId !== getCurrentUser()?.id
+            ) return;
 
             // 处理 gateway 认证失败：尝试刷新 token 后重连
             if (msg.type === "error" && (
               msg.payload?.message === "Authentication failed" ||
               msg.payload?.message === "Not authenticated"
             )) {
+              this.socketUserId = null;
               console.warn("[gateway-client] Auth rejected by gateway, attempting token refresh...");
               this._handleAuthFailure();
               return;
@@ -245,6 +258,7 @@ export class GatewayClient {
         };
 
         this.ws.onclose = () => {
+          this.socketUserId = null;
           this._connected = false;
           this._connectPromise = null;
           console.log("[gateway-client] Disconnected");
@@ -283,6 +297,21 @@ export class GatewayClient {
     const timeout = new Promise<void>((r) => setTimeout(r, timeoutMs));
     await Promise.race([this._connectPromise, timeout]);
     return this._connected;
+  }
+
+  /** 当前连接已完成认证，并且仍归属于发起录入的账号。 */
+  readyForUser(userId: string): boolean {
+    return this.ws?.readyState === WebSocket.OPEN &&
+      this.socketUserId === userId &&
+      getCurrentUser()?.id === userId &&
+      !!getAccessToken();
+  }
+
+  /** 此录入只可发往已认证的当前连接，关闭时不排队。 */
+  sendCaptureNow(message: GatewayMessage | ArrayBuffer, userId: string): boolean {
+    if (!this.readyForUser(userId) || !this.ws) return false;
+    this.ws.send(message instanceof ArrayBuffer ? message : JSON.stringify(message));
+    return true;
   }
 
   /**
@@ -529,6 +558,7 @@ export class GatewayClient {
   }
 
   disconnect(): void {
+    this.socketUserId = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

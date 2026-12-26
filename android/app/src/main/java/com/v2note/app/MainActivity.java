@@ -23,7 +23,9 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         // Request permissions at startup
-        requestAppPermissions();
+        if (!getIntent().getBooleanExtra(AccessibilityCaptureActivity.EXTRA_SKIP_STARTUP_PERMISSIONS, false)) {
+            requestAppPermissions();
+        }
 
         WebView webView = getBridge().getWebView();
 

@@ -40,13 +40,14 @@ import { transcribeAudioFile } from "./asr.js";
 class FakeProc extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
-  stdin = { write: vi.fn(), end: vi.fn() };
+  stdin = Object.assign(new EventEmitter(), { write: vi.fn(), end: vi.fn() });
   kill = vi.fn();
 }
 
 let fakePy: FakeProc;
 
 beforeEach(() => {
+  vi.stubEnv("ASR_MODEL", "fun-asr-realtime");
   vi.useFakeTimers();
   process.env.DASHSCOPE_API_KEY = "test-key";
   delete process.env.ASR_TRANSCRIBE_TIMEOUT_MS;
@@ -55,6 +56,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   delete process.env.DASHSCOPE_API_KEY;
   delete process.env.ASR_TRANSCRIBE_TIMEOUT_MS;

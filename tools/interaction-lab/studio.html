@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5efe5">
+  <title>交互实验室 · 念念有路</title>
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./studio.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="wordmark" href="/studio">念念有路</a>
+      <span class="masthead-rule" aria-hidden="true"></span>
+      <h1>交互实验室</h1>
+      <div class="masthead-meta">
+        <span class="local-label">本地预览</span>
+        <a class="audit-link" href="/audit" target="_blank" rel="noopener">仓库评分</a>
+      </div>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="library" aria-label="场景库">
+      <nav id="topic-nav" aria-label="体验专题"></nav>
+      <details id="library" open>
+        <summary>场景库</summary>
+        <div class="library-body">
+          <label class="sr-only" for="find-scene">搜索场景</label>
+          <input type="search" id="find-scene" placeholder="搜索场景">
+          <nav id="scene-list" aria-label="场景导航"></nav>
+          <p id="empty-search" hidden>没有匹配的场景。</p>
+        </div>
+      </details>
+    </aside>
+    <section class="preview" aria-labelledby="scene-title">
+      <section class="concept" id="concept" aria-labelledby="concept-title" hidden>
+        <header class="concept-header">
+          <div>
+            <p id="concept-title" class="concept-kicker"></p>
+            <h2 id="concept-goal"></h2>
+          </div>
+          <div class="concept-header-actions">
+            <div id="concept-device-slot"></div>
+            <a id="concept-fullscreen" target="_blank" rel="noopener">全屏试玩 <span aria-hidden="true">↗</span></a>
+          </div>
+        </header>
+        <div class="concept-controls">
+          <nav id="concept-variants" aria-label="专题方案"></nav>
+          <button id="compare-concepts" type="button" aria-pressed="false" hidden>并排比较</button>
+        </div>
+        <div class="concept-play-line">
+          <p id="concept-play"></p>
+          <div class="concept-jumps">
+            <a href="#concept-notes">记想法</a>
+            <a class="concept-mobile-link" href="#feedback-settings">调音</a>
+            <a class="concept-mobile-link" href="#scene-feedback-panel">反馈</a>
+          </div>
+        </div>
+      </section>
+      <div class="scene-header">
+        <div class="scene-identity">
+          <p id="scene-group"></p>
+          <h2 id="scene-title">待办滑动</h2>
+        </div>
+        <div id="scene-device-slot"><fieldset id="devices">
+          <legend class="sr-only">视窗宽度</legend>
+          <label><input type="radio" name="device" value="360"><span>360</span></label>
+          <label><input type="radio" name="device" value="390" checked><span>390</span></label>
+          <label><input type="radio" name="device" value="412"><span>412</span></label>
+          <label><input type="radio" name="device" value="pc"><span>PC</span></label>
+        </fieldset></div>
+        <div class="mobile-actions">
+          <a href="#feedback-settings">声音与反馈设置</a>
+          <a href="#scene-feedback-panel">写反馈</a>
+        </div>
+      </div>
+      <div class="preview-board" id="preview-board">
+        <div class="preview-pane">
+          <p class="comparison-label" id="comparison-primary" hidden></p>
+          <div class="device" id="device">
+            <iframe id="scene-frame" title="待办日期预览" sandbox="allow-scripts allow-same-origin"
+              allow="microphone 'none'; camera 'none'; geolocation 'none'; display-capture 'none'"></iframe>
+          </div>
+        </div>
+        <div class="preview-pane" id="comparison" hidden>
+          <p class="comparison-label" id="comparison-caption"></p>
+          <div class="device">
+            <iframe id="compare-frame" title="对照预览" sandbox="allow-scripts allow-same-origin"
+              allow="microphone 'none'; camera 'none'; geolocation 'none'; display-capture 'none'"></iframe>
+          </div>
+        </div>
+      </div>
+      <p class="frame-status" id="frame-status" role="status" aria-live="polite"></p>
+    </section>
+    <aside class="inspector" aria-label="试玩和反馈">
+      <section class="panel">
+        <div class="panel-title"><h2>试玩</h2><button id="reset-scene" type="button">重置场景</button></div>
+        <p id="scene-hint"></p>
+        <p class="muted" id="scene-limit"></p>
+      </section>
+      <section class="panel concept-notes" id="concept-notes" hidden>
+        <h2>专题笔记</h2>
+        <div id="concept-inspiration"></div>
+        <label for="concept-effect">想要的效果</label>
+        <textarea id="concept-effect" rows="2" maxlength="2000" placeholder="例如，选日期时一直看得到当天的任务"></textarea>
+        <label for="concept-reference">参考链接或描述</label>
+        <textarea id="concept-reference" rows="2" maxlength="2000" placeholder="粘贴链接或描述你想试的交互"></textarea>
+        <button id="save-concept-notes" type="button">保存专题笔记</button>
+        <details class="local-reference">
+          <summary>本地参考图或视频</summary>
+          <p class="muted">仅在当前页面预览，不上传或保存原文件。</p>
+          <input id="concept-local-file" type="file" accept="image/*,video/*" aria-label="选择本地参考图或视频">
+          <div id="concept-local-preview" hidden></div>
+          <button id="clear-concept-local" type="button" hidden>清除参考文件</button>
+        </details>
+        <p id="concept-status" class="muted" role="status"></p>
+      </section>
+      <section class="panel" id="feedback-settings">
+        <h2>反馈设置</h2>
+        <label class="control-line" for="feel-mode">手感 <select id="feel-mode">
+          <option value="soft">轻柔</option><option value="crisp" selected>利落</option><option value="playful">弹趣</option>
+        </select></label>
+        <div class="toggles">
+          <label><input id="studio-sound" type="checkbox" role="switch" checked><span>音效</span></label>
+          <label><input id="studio-haptics" type="checkbox" role="switch" checked><span>触感</span></label>
+          <label><input id="studio-reduced" type="checkbox" role="switch"><span>减少动态</span></label>
+          <label id="click-audition-row" hidden><input id="click-audition" type="checkbox" role="switch"><span>原版点击试听</span></label>
+        </div>
+        <p class="muted" id="option-limit"></p>
+        <div class="audio-settings">
+          <label class="control-line" for="sound-tone">音色 <select id="sound-tone">
+            <option value="clear">清脆</option><option value="wood" selected>木质</option><option value="soft">柔和</option>
+          </select></label>
+          <label class="control-line" for="sound-volume">音量 <output id="volume-value" for="sound-volume">50%</output></label>
+          <input id="sound-volume" type="range" min="0" max="100" value="50">
+          <button id="play-sound" type="button">试听音效</button>
+        </div>
+      </section>
+      <section class="panel feedback" id="scene-feedback-panel">
+        <h2><label for="scene-feedback">场景反馈</label></h2>
+        <p class="muted">仅保存在当前浏览器。</p>
+        <textarea id="scene-feedback" rows="4" maxlength="2000" placeholder="记下操作和预期结果"></textarea>
+        <div class="feedback-actions">
+          <button id="save-feedback" class="primary" type="button">本地保存</button>
+          <button id="copy-link" type="button">复制复现链接</button>
+          <button id="copy-feedback" type="button">复制反馈</button>
+        </div>
+        <textarea id="manual-link" readonly aria-label="待复制内容" hidden></textarea>
+        <p id="feedback-status" role="status" aria-live="polite"></p>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>

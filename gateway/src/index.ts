@@ -1,10 +1,11 @@
 import cluster from "node:cluster";
 import { availableParallelism } from "node:os";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { config } from "dotenv";
 import { processEntry, refineTodoCommands, type ProcessPayload, type ProcessResult } from "./handlers/process.js";
 import { todoRepo } from "./db/repositories/index.js";
+import { getPool } from "./db/pool.js";
 import { initChat, sendChatMessage, endChat, rebuildSystemPrompt, type ChatStartPayload } from "./handlers/chat.js";
 import { chatMessageRepo } from "./db/repositories/index.js";
 import { maybeCompress } from "./handlers/chat-compression.js";
@@ -62,10 +63,23 @@ import { eventBus, type TodoCreatedEvent } from "./lib/event-bus.js";
 import { checkRateLimit, checkWsRateLimit } from "./middleware/rate-limit.js";
 import { initSentry, captureException as sentryCaptureException } from "./lib/sentry.js";
 
-// Load environment
-config({ path: "../.env.local" });
-config({ path: ".env" });
+const LOCAL_ONLY = process.env.GATEWAY_LOCAL_ONLY === "1";
+if (LOCAL_ONLY) {
+  if (
+    process.env.RDS_HOST !== "127.0.0.1" ||
+    process.env.RDS_PORT !== "55432" ||
+    process.env.RDS_DATABASE !== "v2note_local_ready" ||
+    process.env.RDS_SSL !== "false" ||
+    !/^[a-f0-9]{64}$/.test(process.env.JWT_SECRET ?? "")
+  ) {
+    throw new Error("Local gateway configuration is invalid. Use gateway/scripts/start-local.mjs.");
+  }
+} else {
+  config({ path: "../.env.local" });
+  config({ path: ".env" });
+}
 
+const HOST = LOCAL_ONLY ? "127.0.0.1" : "0.0.0.0";
 const PORT = parseInt(process.env.GATEWAY_PORT ?? "3001", 10);
 const NUM_WORKERS = Math.min(
   parseInt(process.env.CLUSTER_WORKERS ?? "0", 10) || availableParallelism(),
@@ -74,7 +88,7 @@ const NUM_WORKERS = Math.min(
 
 // ── Cluster mode ──
 // 设置 NO_CLUSTER=1 禁用 cluster（开发模式）
-if (cluster.isPrimary && process.env.NO_CLUSTER !== "1") {
+if (cluster.isPrimary && !LOCAL_ONLY && process.env.NO_CLUSTER !== "1") {
   console.log(`[gateway] Primary ${process.pid}: forking ${NUM_WORKERS} workers`);
   for (let i = 0; i < NUM_WORKERS; i++) {
     cluster.fork();
@@ -91,13 +105,13 @@ if (cluster.isPrimary && process.env.NO_CLUSTER !== "1") {
 async function startWorker() {
 
 // ── Sentry 初始化 ──
-await initSentry();
+if (!LOCAL_ONLY) await initSentry();
 
 // ── Message types ──
 
 type GatewayMessage =
   | { type: "auth"; payload: { token: string } }
-  | { type: "process"; payload: ProcessPayload }
+  | { type: "process"; payload: ProcessPayload & { client_id?: string } }
   | { type: "chat.start"; payload: ChatStartPayload }
   | { type: "chat.message"; payload: { text: string; client_id?: string } }
   | { type: "chat.end"; payload: Record<string, never> }
@@ -109,7 +123,7 @@ type GatewayMessage =
   | { type: "todo.refine"; payload: { commands: any[]; modificationText: string } };
 
 type GatewayResponse =
-  | { type: "process.result"; payload: ProcessResult }
+  | { type: "process.result"; payload: ProcessResult & { client_id?: string; original_text?: string } }
   | { type: "chat.chunk"; payload: { text: string } }
   | { type: "chat.ready"; payload: Record<string, never> }
   | { type: "chat.done"; payload: { full_text: string; text?: string; client_id?: string; cached?: boolean } }
@@ -164,33 +178,51 @@ registerVocabularyRoutes(router);
 registerNotificationRoutes(router);
 registerChatRoutes(router);
 registerWikiRoutes(router);
-registerFeedbackRoutes(router);
 registerEventRoutes(router);
-registerIMRoutes(router);
-registerOpsRoutes(router);
-// ⚠️ 仅 ENABLE_E2E_HELPERS=1 时生效（spec: fix-oss-image-traffic-storm.md）
-registerTestHelperRoutes(router);
+if (!LOCAL_ONLY) {
+  registerFeedbackRoutes(router);
+  registerIMRoutes(router);
+  registerOpsRoutes(router);
+  // ⚠️ 仅 ENABLE_E2E_HELPERS=1 时生效（spec: fix-oss-image-traffic-storm.md）
+  registerTestHelperRoutes(router);
 
-// 僵尸 record 周期性清扫（spec: fix-oss-image-traffic-storm.md 场景 3）
-// 多 worker 下每个 worker 都会跑这个 cron；单条 SQL UPDATE 由 PG 行锁保证幂等
-startStaleRecordSweeper();
-
-// 反馈超时自动关闭（spec: feedback-loop.md 场景 3.3）：awaiting_confirm 超 14 天 → closed(timeout)
-startFeedbackAutoCloseJob();
-
-// 反馈闭环安全配置告警（非 production 缺 secret/token 时使用 e2e 默认值）
-warnIfInsecureDefaults();
+  // 多 worker 下由单条 SQL UPDATE 用 PG 行锁保证幂等。
+  startStaleRecordSweeper();
+  startFeedbackAutoCloseJob();
+  warnIfInsecureDefaults();
+}
 
 // ── HTTP Server ──
 
+function isLocalRequest(req: IncomingMessage): boolean {
+  const host = req.headers.host?.toLowerCase();
+  if (!host || !["127.0.0.1", "localhost"].some((name) =>
+    host === `${name}:${PORT}` || (PORT === 80 && host === name)
+  )) return false;
+
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  return /^(?:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?|capacitor:\/\/localhost)$/i.test(origin);
+}
+
 const server = createServer(async (req, res) => {
+  if (LOCAL_ONLY && !isLocalRequest(req)) {
+    sendError(res, "Local gateway accepts only local requests", 403);
+    return;
+  }
+
   // CORS for all requests (including /health and non-router paths)
   if (handleCors(req, res)) return;
 
-  // Rate limit (by IP or auth header)
+  const isHealthCheck = req.url === "/health";
   const clientIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim()
     ?? req.socket.remoteAddress ?? "unknown";
-  const rateResult = checkRateLimit(clientIp);
+  // Loopback proxies share an address, and page startup sends a burst of requests.
+  const rateResult = LOCAL_ONLY
+    ? isHealthCheck
+      ? checkRateLimit("local:http:health", 20, 10)
+      : checkRateLimit("local:http:api", 120, 60)
+    : checkRateLimit(clientIp);
   if (!rateResult.allowed) {
     const retryAfter = rateResult.retryAfter ?? 1;
     res.writeHead(429, {
@@ -202,15 +234,33 @@ const server = createServer(async (req, res) => {
   }
 
   // Health check (before router for speed)
-  if (req.url === "/health") {
+  if (isHealthCheck) {
+    if (LOCAL_ONLY) {
+      try {
+        const probe = { text: "SELECT 1", query_timeout: 5000 };
+        await getPool().query(probe);
+      } catch (err) {
+        console.error("[gateway] Local database health check failed:", err);
+        sendJson(res, { status: "unavailable", error: "database_unavailable" }, 503);
+        return;
+      }
+    }
     sendJson(res, { status: "ok", timestamp: tzNow().toISOString() });
     return;
   }
 
   // Sentry test endpoint (仅开发/测试环境)
-  if (req.url === "/health/sentry-test" && process.env.SENTRY_DSN) {
+  if (!LOCAL_ONLY && req.url === "/health/sentry-test" && process.env.SENTRY_DSN) {
     sentryCaptureException(new Error("Sentry test error from /health/sentry-test"));
     sendJson(res, { status: "ok", message: "Test error sent to Sentry" });
+    return;
+  }
+
+  if (
+    LOCAL_ONLY && req.method === "POST" &&
+    new URL(req.url ?? "/", "http://127.0.0.1").pathname === "/api/v1/auth/send-email-code"
+  ) {
+    sendError(res, "Email delivery is disabled in the local gateway", 503);
     return;
   }
 
@@ -245,7 +295,10 @@ server.requestTimeout = 10 * 60 * 1000; // 10 min
 server.headersTimeout = 10 * 60 * 1000 + 1000;
 server.keepAliveTimeout = 10 * 60 * 1000;
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+  server,
+  verifyClient: LOCAL_ONLY ? ({ req }: { req: IncomingMessage }) => isLocalRequest(req) : undefined,
+});
 
 // Map WebSocket connections to user IDs
 const connectionUserMap = new Map<WebSocket, string>();
@@ -266,8 +319,8 @@ function sendToUser(userId: string, msg: GatewayResponse) {
   }
 }
 
-const proactiveEngine = getProactiveEngine();
-proactiveEngine.start().catch((err) => {
+const proactiveEngine = LOCAL_ONLY ? null : getProactiveEngine();
+proactiveEngine?.start().catch((err) => {
   console.error("[gateway] Proactive engine start failed:", err.message);
 });
 
@@ -314,7 +367,7 @@ wss.on("connection", (ws) => {
           console.log(`[gateway] WebSocket authenticated: user=${payload.userId}`);
           send(ws, { type: "auth.ok", payload: { userId: payload.userId } });
 
-          proactiveEngine.registerUser(payload.userId, ws);
+          proactiveEngine?.registerUser(payload.userId, ws);
 
         } catch {
           send(ws, { type: "error", payload: { message: "Authentication failed" } });
@@ -344,7 +397,15 @@ wss.on("connection", (ws) => {
         case "process": {
           (msg.payload as any).userId = authedUserId;
           const result = await processEntry(msg.payload);
-          send(ws, { type: "process.result", payload: result });
+          const clientId = msg.payload.client_id;
+          send(ws, {
+            type: "process.result",
+            payload: isValidClientId(clientId) ? {
+              ...result,
+              client_id: clientId,
+              original_text: msg.payload.text,
+            } : result,
+          });
           break;
         }
 
@@ -610,20 +671,20 @@ wss.on("connection", (ws) => {
       }
     }
     connectionUserMap.delete(ws);
-    proactiveEngine.unregisterByWs(ws);
+    proactiveEngine?.unregisterByWs(ws);
     console.log("[gateway] Client disconnected");
   });
 });
 
 // ── Start ──
 
-server.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, HOST, () => {
   const pid = process.pid;
   const mode = cluster.isWorker ? `Worker ${pid}` : `Single ${pid}`;
   console.log(`[gateway] ${mode}: v2note Dialog Gateway on port ${PORT}`);
-  console.log(`[gateway] WebSocket: ws://0.0.0.0:${PORT}`);
-  console.log(`[gateway] REST API: http://0.0.0.0:${PORT}/api/v1/`);
-  console.log(`[gateway] Health: http://0.0.0.0:${PORT}/health`);
+  console.log(`[gateway] WebSocket: ws://${HOST}:${PORT}`);
+  console.log(`[gateway] REST API: http://${HOST}:${PORT}/api/v1/`);
+  console.log(`[gateway] Health: http://${HOST}:${PORT}/health`);
 });
 
 } // end startWorker

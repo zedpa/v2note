@@ -14,7 +14,7 @@ export function filterByDate(todos: TodoDTO[], dateStr: string): TodoDTO[] {
 }
 
 /**
- * 将待办按时段分组，每个时段内未完成在前、已完成在后
+ * 将待办按时段分组，未完成和已完成分别按开始时间排列
  */
 export function groupByTimeSlot(todos: TodoDTO[]): TimeSlotGroup[] {
   const groups: Record<TimeSlot, { pending: TodoDTO[]; completed: TodoDTO[] }> = {
@@ -33,10 +33,12 @@ export function groupByTimeSlot(todos: TodoDTO[]): TimeSlotGroup[] {
     }
   }
 
+  const byStart = (a: TodoDTO, b: TodoDTO) =>
+    parseScheduledTime(a.scheduled_start ?? "").getTime() - parseScheduledTime(b.scheduled_start ?? "").getTime();
   return TIME_SLOTS.map((config) => ({
     slot: config.key,
-    pending: groups[config.key].pending,
-    completed: groups[config.key].completed,
+    pending: config.key === "anytime" ? groups[config.key].pending : groups[config.key].pending.sort(byStart),
+    completed: config.key === "anytime" ? groups[config.key].completed : groups[config.key].completed.sort(byStart),
   }));
 }
 

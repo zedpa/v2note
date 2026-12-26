@@ -4,13 +4,15 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { createWriteStream, readFileSync, unlinkSync, mkdirSync, readdirSync, type WriteStream } from "node:fs";
-import { recordRepo } from "../db/repositories/index.js";
-import { transcriptRepo } from "../db/repositories/index.js";
+import { createWriteStream, readFileSync, unlinkSync, mkdirSync, readdirSync, statSync, type WriteStream } from "node:fs";
+import { finished } from "node:stream/promises";
+import { recordRepo, transcriptRepo } from "../db/repositories/index.js";
+import { getPool, type Queryable } from "../db/pool.js";
 import { getVocabularyIdForDevice } from "../cognitive/vocabulary-sync.js";
 import { processEntry } from "./process.js";
 import { matchVoiceCommand } from "./voice-commands.js";
 import { isClientIdUniqueViolation } from "../lib/client-id.js";
+import { createQwenAsrSession, DEFAULT_ASR_MODEL, MAX_ASR_UPLOAD_BYTES, type QwenAsrSession } from "../lib/qwen-asr.js";
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -25,17 +27,22 @@ const ASR_TMP_DIR = process.env.CACHE_DIR
   : join(process.cwd(), ".cache", "tmp", "asr");
 mkdirSync(ASR_TMP_DIR, { recursive: true });
 
-// 启动时清理孤立的临时文件
+// Workers share this directory. Leave recent files belonging to active sessions alone.
+const staleAudioCutoff = Date.now() - 24 * 60 * 60 * 1000;
 try {
   for (const f of readdirSync(ASR_TMP_DIR)) {
     if (f.endsWith(".pcm")) {
-      try { unlinkSync(join(ASR_TMP_DIR, f)); } catch {}
+      const path = join(ASR_TMP_DIR, f);
+      try {
+        if (statSync(path).mtimeMs < staleAudioCutoff) unlinkSync(path);
+      } catch {}
     }
   }
 } catch {}
 
 // 最大录音时长 120 秒，16kHz 16bit mono = 32000 bytes/sec
 const MAX_AUDIO_BYTES = 120 * 32000;
+const LEGACY_REALTIME_TIMEOUT_MS = 150_000;
 
 export type ASRMode = "realtime" | "upload";
 
@@ -43,7 +50,12 @@ interface ASRSession {
   userId: string;
   ownerWs: WsWebSocket;
   mode: ASRMode;
+  model: string;
   pythonProcess: ChildProcess | null;
+  qwen?: QwenAsrSession;
+  uploadAbort?: AbortController;
+  recognitionTimer?: ReturnType<typeof setTimeout>;
+  stopping?: boolean;
   taskId: string;
   sentences: Array<{ text: string; sentenceId: number; begin_time?: number; end_time?: number }>;
   partialText: string;
@@ -72,7 +84,7 @@ const sessions = new Map<string, ASRSession>();
 
 /**
  * Start ASR session.
- * - realtime: spawn Python realtime ASR subprocess for streaming recognition.
+ * - realtime: stream PCM to the configured ASR provider.
  * - upload: just accumulate PCM chunks; transcribe when recording stops.
  */
 export async function startASR(
@@ -87,18 +99,20 @@ export async function startASR(
   clientId?: string,
 ): Promise<void> {
   const asrT0 = Date.now();
+  if (process.env.GATEWAY_LOCAL_ONLY === "1") {
+    sendToClient(clientWs, { type: "asr.error", payload: { message: "本地网关未启用云端语音识别" } });
+    return;
+  }
   const apiKey = process.env.DASHSCOPE_API_KEY;
-  if (!apiKey) throw new Error("Missing DASHSCOPE_API_KEY");
+  if (!apiKey) {
+    sendToClient(clientWs, { type: "asr.error", payload: { message: "网关尚未配置语音识别密钥" } });
+    return;
+  }
 
   // Cancel 已有 ASR session（防止多设备并发覆盖导致资源泄漏）
   const existingSession = sessions.get(userId);
   if (existingSession) {
-    if (existingSession.pythonProcess) {
-      console.log(`[asr] Killing existing Python process (PID: ${existingSession.pythonProcess.pid}) for user ${userId}`);
-      existingSession.pythonProcess.kill('SIGKILL');
-    }
-    cleanupSessionFiles(existingSession);
-    sessions.delete(userId);
+    disposeSession(existingSession);
     console.warn(`[asr] Replaced existing ASR session for user ${userId}`);
   }
 
@@ -110,6 +124,7 @@ export async function startASR(
     userId,
     ownerWs: clientWs,
     mode,
+    model: process.env.ASR_MODEL?.trim() || DEFAULT_ASR_MODEL,
     pythonProcess: null,
     taskId,
     sentences: [],
@@ -128,6 +143,7 @@ export async function startASR(
     clientId,
   };
   sessions.set(userId, session);
+  audioStream.on("error", () => failSession(session, "录音暂存失败"));
   console.log(`[asr][⏱ session-create] ${Date.now() - asrT0}ms`);
 
   if (mode === "upload") {
@@ -136,16 +152,47 @@ export async function startASR(
     return;
   }
 
+  if (session.model === DEFAULT_ASR_MODEL) {
+    try {
+      session.qwen = createQwenAsrSession({
+        apiKey,
+        taskId,
+        onSentence: ({ sentenceId, text, final, beginTime, endTime }) => {
+          handleRealtimeEvent(clientWs, userId, taskId, {
+            type: final ? "sentence" : "partial",
+            sentence_id: sentenceId,
+            text,
+            begin_time: beginTime,
+            end_time: endTime,
+          });
+        },
+      });
+      void session.qwen.result.then((transcript) => finishRealtimeASR(clientWs, userId, taskId, transcript))
+        .catch(() => failSession(session, "语音识别失败，请重试"));
+    } catch {
+      failSession(session, "语音识别启动失败，请重试");
+    }
+    return;
+  }
+
+  session.recognitionTimer = setTimeout(() => failSession(session, "语音识别超时，请重试"), LEGACY_REALTIME_TIMEOUT_MS);
   // 查询用户的 DashScope 热词 ID（用户维度，跨设备共享）
   const tVocab = Date.now();
-  const vocabularyId = await getVocabularyIdForDevice(userId);
+  let vocabularyId: string | undefined;
+  try {
+    vocabularyId = await getVocabularyIdForDevice(userId);
+  } catch {
+    failSession(session, "语音识别启动失败，请重试");
+    return;
+  }
+  if (sessions.get(userId) !== session) return;
   console.log(`[asr][⏱ vocabulary-query] ${Date.now() - tVocab}ms — buffered chunks during wait: ${session.preFlushBuffer.length}`);
 
   // Realtime mode: spawn Python streaming ASR process
   const spawnEnv: Record<string, string> = {
     ...process.env as Record<string, string>,
     DASHSCOPE_API_KEY: apiKey,
-    ASR_MODEL: process.env.ASR_MODEL || "fun-asr-realtime",
+    ASR_MODEL: session.model,
     PYTHONIOENCODING: "utf-8",
   };
   if (vocabularyId) spawnEnv.ASR_VOCABULARY_ID = vocabularyId;
@@ -181,45 +228,28 @@ export async function startASR(
     try {
       const event = JSON.parse(line);
       handleRealtimeEvent(clientWs, userId, taskId, event);
-    } catch (err) {
-      console.error("[asr] Failed to parse Python event:", line, err);
+    } catch {
+      failSession(session, "语音识别返回格式错误，请重试");
     }
   });
 
-  py.stderr.on("data", (data: Buffer) => {
-    console.error(`[asr] Python stderr (PID: ${py.pid}): ${data.toString().trim()}`);
-  });
+  py.stderr.resume();
 
-  py.on("error", (err) => {
-    const sess = sessions.get(userId);
-    if (!sess || sess.taskId !== taskId || sess.pythonProcess !== py) return;
-    console.error(`[asr] Python process error (PID: ${py.pid}):`, err);
-    sendToClient(clientWs, {
-      type: "asr.error",
-      payload: { message: "ASR process error" },
-    });
-    sessions.delete(userId);
-  });
+  py.on("error", () => failSession(session, "语音识别进程启动失败，请重试"));
+  py.stdin.on("error", () => failSession(session, "语音识别进程连接失败，请重试"));
 
   py.on("close", (code) => {
     console.log(`[asr] Python realtime process (PID: ${py.pid}) exited with code ${code} for user ${userId}`);
-    const sess = sessions.get(userId);
-    
-    // Only finish if this is still the active session AND it hasn't been replaced
-    if (sess && sess.taskId === taskId && sess.pythonProcess === py) {
-      finishRealtimeASR(clientWs, userId, taskId).catch((err) => {
-        console.error("[asr] Finish error:", err);
-      });
-    } else {
-        console.log(`[asr] Python process (PID: ${py.pid}) close event ignored (session replaced or mismatched)`);
-    }
+    failSession(session, "语音识别连接提前关闭，请重试");
   });
+
+  if (session.stopping) py.stdin.end();
 
   console.log(`[asr] Realtime mode started (Python SDK) for user ${userId}`);
 }
 
 /**
- * Handle a JSON event from the Python realtime ASR process.
+ * Forward recognition updates using the gateway's existing message format.
  */
 function handleRealtimeEvent(
   clientWs: WsWebSocket,
@@ -240,10 +270,8 @@ function handleRealtimeEvent(
 
     case "sentence": {
       const sid = event.sentence_id ?? 0;
-      if (session.sentences.length === 0) {
-        console.log(`[asr][⏱ first-sentence] ${Date.now() - session.startTime}ms — "${event.text?.slice(0, 40)}" begin_time=${event.begin_time}ms`);
-      }
       const existing = session.sentences.find((s) => s.sentenceId === sid);
+      if (existing?.text === event.text && existing?.end_time === event.end_time) break;
       if (existing) {
         existing.text = event.text;
         existing.begin_time = event.begin_time;
@@ -256,22 +284,22 @@ function handleRealtimeEvent(
           end_time: event.end_time,
         });
 
-        sendToClient(clientWs, {
-          type: "asr.sentence",
-          payload: {
-            text: event.text,
-            sentenceId: sid,
-            begin_time: event.begin_time,
-            end_time: event.end_time,
-          },
-        });
       }
+      sendToClient(clientWs, {
+        type: "asr.sentence",
+        payload: {
+          text: event.text,
+          sentenceId: sid,
+          begin_time: event.begin_time,
+          end_time: event.end_time,
+        },
+      });
       break;
     }
 
     case "partial":
       if (!session.partialText && event.text) {
-        console.log(`[asr][⏱ first-partial] ${Date.now() - session.startTime}ms — "${(event.text ?? "").slice(0, 40)}"`);
+        console.log(`[asr][⏱ first-partial] ${Date.now() - session.startTime}ms`);
       }
       session.partialText = event.text ?? "";
       sendToClient(clientWs, {
@@ -284,47 +312,42 @@ function handleRealtimeEvent(
       break;
 
     case "error":
-      console.error(`[asr] Python ASR error: ${event.message}`);
-      sendToClient(clientWs, {
-        type: "asr.error",
-        payload: { message: event.message },
-      });
+      failSession(session, "语音识别失败，请重试");
       break;
 
     case "complete":
-      console.log(`[asr] Python ASR complete for user ${userId}`);
-      finishRealtimeASR(clientWs, userId, taskId).catch((err) => {
-        console.error("[asr] Finish error:", err);
-      });
+      if (session.stopping) {
+        void finishRealtimeASR(clientWs, userId, taskId).catch(() => failSession(session, "语音识别失败，请重试"));
+      } else {
+        failSession(session, "语音识别连接提前关闭，请重试");
+      }
       break;
   }
 }
 
 /**
  * Forward binary PCM audio chunk.
- * - realtime: writes to Python subprocess stdin
- * - upload: accumulates in memory
+ * - realtime: forwards PCM to the active ASR provider.
+ * - upload: accumulates PCM on disk.
  */
 export function sendAudioChunk(userId: string, chunk: Buffer, sourceWs?: WsWebSocket): void {
   const session = sessions.get(userId);
-  if (!session) return;
+  if (!session || session.stopping) return;
   if (sourceWs && session.ownerWs !== sourceWs) return;
 
   // 录音时长限制
-  if (session.audioBytes >= MAX_AUDIO_BYTES) {
-    if (session.audioBytes - chunk.length < MAX_AUDIO_BYTES) {
-      console.log(`[asr] Max audio duration reached (120s) for user ${userId}, auto-stopping`);
-      stopASR(session.ownerWs, userId, session.saveAudio, session.forceCommand).catch(console.error);
-    }
+  const maxBytes = session.mode === "upload" ? MAX_ASR_UPLOAD_BYTES - 44 : MAX_AUDIO_BYTES;
+  if (session.audioBytes + chunk.length > maxBytes) {
+    failSession(session, "录音超过可识别的长度，可从本机录音重试");
     return;
   }
+  if (chunk.length === 0) return;
 
   // Debug: log first few chunks with timing
   const chunkIdx = session.audioChunkCount;
   const sinceStart = Date.now() - session.startTime;
   if (chunkIdx < 10 || chunkIdx % 50 === 0) {
-    const pyReady = session.pythonProcess?.stdin?.writable ? "→py" : "→buf";
-    console.log(`[asr] chunk#${chunkIdx} +${sinceStart}ms ${chunk.length}B ${pyReady}`);
+    console.log(`[asr] chunk#${chunkIdx} +${sinceStart}ms ${chunk.length}B`);
   }
 
   // 写入磁盘临时文件（替代内存 Buffer[]）
@@ -336,16 +359,14 @@ export function sendAudioChunk(userId: string, chunk: Buffer, sourceWs?: WsWebSo
     return; // upload 模式只写磁盘，结束后统一读取
   }
 
-  // Realtime 模式：转发到 Python stdin
-  if (session.pythonProcess?.stdin?.writable) {
+  // Realtime 模式：转发到识别服务。
+  if (session.qwen) {
+    session.qwen.write(chunk);
+  } else if (session.pythonProcess?.stdin?.writable) {
     try {
-      session.pythonProcess.stdin.write(chunk, (err) => {
-        if (err) {
-          console.error(`[asr] Write error to Python (PID: ${session.pythonProcess?.pid}):`, err);
-        }
-      });
-    } catch (err) {
-      console.error(`[asr] Write exception to Python (PID: ${session.pythonProcess?.pid}):`, err);
+      session.pythonProcess.stdin.write(chunk);
+    } catch {
+      failSession(session, "语音识别进程连接失败，请重试");
     }
   } else {
     // Python 未就绪，暂存到内存缓冲（就绪后 flush 并清空）
@@ -355,8 +376,8 @@ export function sendAudioChunk(userId: string, chunk: Buffer, sourceWs?: WsWebSo
 
 /**
  * Stop ASR session.
- * - realtime: close Python subprocess stdin (signals EOF → stop)
- * - upload: transcribe accumulated audio via Python subprocess
+ * - realtime: finish the provider task after all PCM has been queued.
+ * - upload: transcribe the accumulated audio.
  */
 export async function stopASR(
   clientWs: WsWebSocket,
@@ -365,65 +386,58 @@ export async function stopASR(
   forceCommand?: boolean,
 ): Promise<void> {
   const session = sessions.get(userId);
-  if (!session) return;
-  if (session.ownerWs !== clientWs) return;
+  if (!session || session.ownerWs !== clientWs || session.stopping) return;
+  session.stopping = true;
+  if (saveAudio) session.saveAudio = true;
+  if (forceCommand) session.forceCommand = true;
 
   const totalDuration = Date.now() - session.startTime;
   console.log(`[asr][⏱ stop] ${totalDuration}ms — ${session.audioChunkCount} chunks, ${session.audioBytes} bytes (${(session.audioBytes / 32000).toFixed(1)}s audio)`);
 
   // 关闭磁盘写入流，等待 flush 完成
-  await new Promise<void>((resolve) => {
-    session.audioStream.end(() => resolve());
-  });
-
-  if (saveAudio) session.saveAudio = true;
-  if (forceCommand) session.forceCommand = true;
+  session.audioStream.end();
+  try {
+    await finished(session.audioStream, { cleanup: true });
+  } catch {
+    failSession(session, "录音暂存失败");
+    return;
+  }
+  if (sessions.get(userId) !== session) return;
 
   if (session.mode === "upload") {
-    finishUploadASR(clientWs, userId, session.taskId).catch((err) => {
-      console.error("[asr] Upload finish error:", err);
-      sendToClient(clientWs, {
-        type: "asr.error",
-        payload: { message: `识别失败: ${err.message}` },
-      });
-      sessions.delete(userId);
-    });
+    void finishUploadASR(clientWs, userId, session.taskId).catch(() => failSession(session, "语音识别失败，请重试"));
     return;
   }
 
-  // Realtime mode: close stdin to signal Python process to stop
-  if (session.pythonProcess?.stdin?.writable) {
+  if (session.qwen) {
+    void session.qwen.finish();
+  } else if (session.pythonProcess?.stdin?.writable) {
     session.pythonProcess.stdin.end();
   }
-  // The "complete" event and process close will trigger finishRealtimeASR
 }
 
 /**
- * Internal: called when Python ASR sends "complete" event or process exits (realtime mode).
+ * Called after the realtime ASR provider confirms completion.
  */
 async function finishRealtimeASR(
   clientWs: WsWebSocket,
   userId: string,
   expectedTaskId: string,
+  qwenTranscript?: string,
 ): Promise<void> {
   const session = sessions.get(userId);
-  // Remove "session.ownerWs !== clientWs" check for internal cleanup
-  if (!session || session.taskId !== expectedTaskId) return;
+  if (!session || session.taskId !== expectedTaskId || session.ownerWs !== clientWs) return;
+
+  session.sentences.sort((a, b) => a.sentenceId - b.sentenceId);
+  const transcript = qwenTranscript ?? session.sentences.map((s) => s.text).join("");
+  if (!transcript.trim()) {
+    failSession(session, "未识别到语音，请重试");
+    return;
+  }
 
   // Prevent double-finish
   sessions.delete(userId);
-
-  // Combine all confirmed sentences
-  const transcript = session.sentences.map((s) => s.text).join("");
-
-  if (!transcript.trim()) {
-    sendToClient(clientWs, {
-      type: "asr.done",
-      payload: { transcript: "", recordId: "", duration: 0 },
-    });
-    cleanupSessionFiles(session);
-    return;
-  }
+  clearTimeout(session.recognitionTimer);
 
   // Check if the transcript matches a voice command
   const voiceCmd = matchVoiceCommand(transcript);
@@ -468,9 +482,9 @@ async function finishRealtimeASR(
       .then((result) => {
         sendToClient(clientWs, { type: "process.result", payload: result });
       })
-      .catch((err) => {
-        console.error("[asr] forceCommand process error:", err);
-        sendToClient(clientWs, { type: "error", payload: { message: err.message } });
+      .catch(() => {
+        console.error(`[asr] Command processing failed (session ${session.taskId})`);
+        sendToClient(clientWs, { type: "error", payload: { message: "语音指令处理失败，请重试" } });
       });
     return;
   }
@@ -480,12 +494,20 @@ async function finishRealtimeASR(
   const durationMs = lastSentence?.end_time ?? 0;
   const durationSeconds = Math.round(durationMs / 1000);
 
-  await createRecordAndProcess(clientWs, session, transcript, durationSeconds);
+  try {
+    await createRecordAndProcess(clientWs, session, transcript, durationSeconds);
+  } catch {
+    if (!sessions.has(userId)) {
+      sendToClient(clientWs, { type: "asr.error", payload: { message: "识别结果保存失败，请重试" } });
+    }
+  } finally {
+    cleanupSessionFiles(session);
+  }
 }
 
 /**
  * Internal: called when recording stops in upload mode.
- * Converts PCM to WAV, calls Python SDK for transcription.
+ * Converts PCM to WAV and transcribes it.
  */
 async function finishUploadASR(
   clientWs: WsWebSocket,
@@ -498,12 +520,7 @@ async function finishUploadASR(
   const durationSeconds = Math.round((Date.now() - session.startTime) / 1000);
 
   if (session.audioBytes === 0) {
-    sendToClient(clientWs, {
-      type: "asr.done",
-      payload: { transcript: "", recordId: "", duration: 0 },
-    });
-    cleanupSessionFiles(session);
-    sessions.delete(userId);
+    failSession(session, "未收到录音，请重试");
     return;
   }
 
@@ -519,18 +536,16 @@ async function finishUploadASR(
 
   console.log(`[asr] Upload mode: transcribing ${wavBuffer.length} bytes WAV for user ${userId}`);
 
-  // Transcribe via Python SDK
-  // 查询用户的 DashScope 热词 ID（用户维度，跨设备共享）
-  const uploadVocabId = await getVocabularyIdForDevice(session.userId);
-
-  const transcript = await transcribeAudioFile(wavBuffer, uploadVocabId);
+  session.uploadAbort = new AbortController();
+  const transcript = await transcribeAudioFile(wavBuffer, undefined, {
+    userId,
+    signal: session.uploadAbort.signal,
+    model: session.model,
+  });
+  if (sessions.get(userId) !== session) return;
 
   if (!transcript.trim()) {
-    sendToClient(clientWs, {
-      type: "asr.done",
-      payload: { transcript: "", recordId: "", duration: 0 },
-    });
-    sessions.delete(userId);
+    failSession(session, "未识别到语音，请重试");
     return;
   }
 
@@ -565,9 +580,9 @@ async function finishUploadASR(
       .then((result) => {
         sendToClient(clientWs, { type: "process.result", payload: result });
       })
-      .catch((err) => {
-        console.error("[asr] forceCommand process error:", err);
-        sendToClient(clientWs, { type: "error", payload: { message: err.message } });
+      .catch(() => {
+        console.error(`[asr] Command processing failed (session ${session.taskId})`);
+        sendToClient(clientWs, { type: "error", payload: { message: "语音指令处理失败，请重试" } });
       });
     return;
   }
@@ -587,7 +602,7 @@ async function finishUploadASR(
 
   await createRecordAndProcess(clientWs, session, transcript, durationSeconds);
 
-  sessions.delete(userId);
+  disposeSession(session);
 }
 
 /**
@@ -626,16 +641,15 @@ export async function createRecordAndProcess(
   };
 
   let recordId: string;
+  let savedTranscript = transcript;
   /** 竞态回退命中已在处理的 record 时置 false：不重复写 transcript / 触发 processEntry */
   let shouldProcess = true;
 
   try {
-    const record = await recordRepo.create(createFields);
-    recordId = record.id;
-    await transcriptRepo.create({
-      record_id: recordId,
-      text: transcript,
-      language: "zh",
+    recordId = await saveTranscriptTransaction(async (client) => {
+      const record = await recordRepo.create(createFields, client);
+      await transcriptRepo.create({ record_id: record.id, text: transcript, language: "zh" }, client);
+      return record.id;
     });
   } catch (err) {
     // 仅 client_id 唯一约束冲突才走幂等回退，其余错误原样抛出
@@ -644,25 +658,29 @@ export async function createRecordAndProcess(
     if (!existing) throw err;
     recordId = existing.id;
     if (existing.status === "pending_retry") {
-      // HTTP 推送先建单但尚未转写 → WS 侧接管
-      console.log(`[asr] client_id race: takeover pending_retry record ${recordId}`);
-      await recordRepo.updateFields(recordId, { status: "processing" });
-      await transcriptRepo.create({
-        record_id: recordId,
-        text: transcript,
-        language: "zh",
+      shouldProcess = await saveTranscriptTransaction(async (client) => {
+        const claim = await client.query(
+          "UPDATE record SET status = 'processing', updated_at = now() WHERE id = $1 AND user_id = $2 AND status = 'pending_retry'",
+          [recordId, session.userId],
+        );
+        if (claim.rowCount !== 1) return false;
+        await transcriptRepo.create({ record_id: recordId, text: transcript, language: "zh" }, client);
+        return true;
       });
     } else {
-      // 已在处理/已完成 → 只回 asr.done
-      console.log(`[asr] client_id race: record ${recordId} already ${existing.status}, reply asr.done only`);
       shouldProcess = false;
+    }
+    if (!shouldProcess) {
+      const stored = await transcriptRepo.findByRecordId(recordId);
+      if (!stored?.text.trim()) throw new Error("ASR record has no saved transcript");
+      savedTranscript = stored.text;
     }
   }
 
   sendToClient(clientWs, {
     type: "asr.done",
     payload: {
-      transcript,
+      transcript: savedTranscript,
       recordId,
       duration: durationSeconds,
     },
@@ -679,8 +697,8 @@ export async function createRecordAndProcess(
           const audioUrl = await uploadPCM(session.userId, [pcmData]);
           await recordRepo.updateFields(recordId, { audio_path: audioUrl });
         }
-      } catch (err) {
-        console.error("[asr] OSS audio upload failed:", err);
+      } catch {
+        console.error(`[asr] Audio upload failed for record ${recordId}`);
       }
       // 上传完成后清理临时文件
       cleanupSessionFiles(session);
@@ -697,18 +715,18 @@ export async function createRecordAndProcess(
       sourceContext: session.sourceContext,
     })
       .then(async (result) => {
-        console.log(`[asr] Process result for ${recordId}: ${JSON.stringify(result)}`);
+        console.log(`[asr] Processing completed for ${recordId}`);
         sendToClient(clientWs, {
           type: "process.result",
           payload: result,
         });
 
       })
-      .catch((err) => {
-        console.error("[asr] Process error:", err);
+      .catch(() => {
+        console.error(`[asr] Processing failed for record ${recordId}`);
         sendToClient(clientWs, {
           type: "error",
-          payload: { message: `AI processing failed: ${err.message}` },
+          payload: { message: "语音记录处理失败，请重试" },
         });
       });
   } else if (session.audioBytes > 0) {
@@ -717,14 +735,53 @@ export async function createRecordAndProcess(
   }
 }
 
+async function saveTranscriptTransaction<T>(write: (client: NonNullable<Queryable>) => Promise<T>): Promise<T> {
+  const client = await getPool().connect();
+  let discardClient = false;
+  try {
+    await client.query("BEGIN");
+    const result = await write(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => { discardClient = true; });
+    throw err;
+  } finally {
+    client.release(discardClient);
+  }
+}
+
 /**
  * 清理 ASR session 的临时文件
  */
 function cleanupSessionFiles(session: ASRSession): void {
-  try {
-    if (!session.audioStream.destroyed) session.audioStream.destroy();
-    unlinkSync(session.audioFile);
-  } catch {}
+  const remove = () => {
+    try { unlinkSync(session.audioFile); } catch {}
+  };
+  if (session.audioStream.closed) {
+    remove();
+  } else {
+    session.audioStream.once("close", remove);
+    session.audioStream.destroy();
+  }
+}
+
+function disposeSession(session: ASRSession): void {
+  if (sessions.get(session.userId) !== session) return;
+  sessions.delete(session.userId);
+  clearTimeout(session.recognitionTimer);
+  session.qwen?.cancel();
+  session.uploadAbort?.abort();
+  session.pythonProcess?.kill("SIGKILL");
+  session.preFlushBuffer.length = 0;
+  cleanupSessionFiles(session);
+}
+
+function failSession(session: ASRSession, message: string): void {
+  if (sessions.get(session.userId) !== session) return;
+  disposeSession(session);
+  console.warn(`[asr] ${message} (session ${session.taskId})`);
+  sendToClient(session.ownerWs, { type: "asr.error", payload: { message } });
 }
 
 /**
@@ -778,15 +835,39 @@ function getAsrTranscribeTimeoutMs(): number {
   return Number.isFinite(env) && env > 0 ? env : DEFAULT_ASR_TRANSCRIBE_TIMEOUT_MS;
 }
 
-export async function transcribeAudioFile(wavBuffer: Buffer, vocabularyId?: string): Promise<string> {
+export async function transcribeAudioFile(
+  wavBuffer: Buffer,
+  vocabularyId?: string,
+  { userId, signal, model = process.env.ASR_MODEL?.trim() || DEFAULT_ASR_MODEL }: {
+    userId?: string;
+    signal?: AbortSignal;
+    model?: string;
+  } = {},
+): Promise<string> {
+  if (process.env.GATEWAY_LOCAL_ONLY === "1") throw new Error("ASR is disabled in the local gateway");
+  signal?.throwIfAborted();
   const apiKey = process.env.DASHSCOPE_API_KEY;
   if (!apiKey) throw new Error("Missing DASHSCOPE_API_KEY");
 
+  const timeoutMs = getAsrTranscribeTimeoutMs();
+  if (model === DEFAULT_ASR_MODEL) {
+    const asr = createQwenAsrSession({ apiKey, format: "wav", timeoutMs });
+    signal?.addEventListener("abort", asr.cancel, { once: true });
+    try {
+      asr.write(wavBuffer);
+      return await asr.finish();
+    } finally {
+      signal?.removeEventListener("abort", asr.cancel);
+    }
+  }
+
+  if (!vocabularyId && userId) vocabularyId = await getVocabularyIdForDevice(userId);
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const uploadEnv: Record<string, string> = {
       ...process.env as Record<string, string>,
       DASHSCOPE_API_KEY: apiKey,
-      ASR_MODEL: process.env.ASR_MODEL || "fun-asr-realtime",
+      ASR_MODEL: model,
       PYTHONIOENCODING: "utf-8",
     };
     if (vocabularyId) uploadEnv.ASR_VOCABULARY_ID = vocabularyId;
@@ -797,59 +878,64 @@ export async function transcribeAudioFile(wavBuffer: Buffer, vocabularyId?: stri
     });
 
     const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
 
     // settled 标志：超时 kill 后 python 的 close 事件仍会触发，
     // 已 settle 的 Promise 二次回调必须无害（不再 reject/resolve/clearTimeout）
     let settled = false;
-    const timeoutMs = getAsrTranscribeTimeoutMs();
-    const timer = setTimeout(() => {
+    const abort = () => stop(new Error("ASR cancelled"));
+    const timer = setTimeout(() => stop(new Error("ASR transcribe timeout")), timeoutMs);
+    function dispose() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
+    function stop(error: Error) {
       if (settled) return;
       settled = true;
-      console.error(`[asr] transcribe timeout after ${timeoutMs}ms, killing python process`);
+      dispose();
       try { py.kill("SIGKILL"); } catch {}
-      reject(new Error("ASR transcribe timeout"));
-    }, timeoutMs);
+      reject(error);
+    }
+    signal?.addEventListener("abort", abort, { once: true });
 
     py.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-    py.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    py.stderr.on("data", () => {});
 
     py.on("error", (err) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      dispose();
       reject(new Error(`Failed to spawn Python ASR process: ${err.message}`));
     });
 
     py.on("close", (code) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      dispose();
       const stdout = Buffer.concat(stdoutChunks).toString("utf-8").trim();
-      const stderr = Buffer.concat(stderrChunks).toString("utf-8").trim();
-
-      if (stderr) {
-        console.error(`[asr] Python stderr: ${stderr}`);
-      }
 
       if (code !== 0) {
-        reject(new Error(`Python ASR exited with code ${code}: ${stdout || stderr}`));
+        reject(new Error(`Python ASR exited with code ${code}`));
         return;
       }
 
       try {
         const result = JSON.parse(stdout);
         if (result.error) {
-          reject(new Error(`Python ASR error: ${result.error}`));
+          reject(new Error("Python ASR failed"));
           return;
         }
-        resolve(result.text ?? "");
+        if (typeof result.text !== "string" || !result.text.trim()) {
+          reject(new Error("ASR returned no final transcript"));
+          return;
+        }
+        resolve(result.text);
       } catch {
-        reject(new Error(`Failed to parse Python ASR output: ${stdout}`));
+        reject(new Error("Failed to parse Python ASR output"));
       }
     });
 
     // Pipe WAV data to Python stdin
+    py.stdin.on("error", () => stop(new Error("Python ASR input failed")));
     py.stdin.write(wavBuffer);
     py.stdin.end();
   });
@@ -863,12 +949,7 @@ export function cancelASR(userId: string, clientWs?: WsWebSocket): void {
   if (!session) return;
   if (clientWs && session.ownerWs !== clientWs) return;
 
-  if (session.pythonProcess) {
-    console.log(`[asr] Cancelling session, killing Python process (PID: ${session.pythonProcess.pid})`);
-    session.pythonProcess.kill('SIGKILL');
-  }
-  cleanupSessionFiles(session);
-  sessions.delete(userId);
+  disposeSession(session);
   console.log(`[asr] Session cancelled for user ${userId}`);
 }
 

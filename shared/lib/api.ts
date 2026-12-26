@@ -82,7 +82,16 @@ async function request<T>(
   path: string,
   body?: any,
   _isRetry = false,
+  expectedUserId?: string,
 ): Promise<T> {
+  const auth = await getAuth();
+  const verifyUser = () => {
+    if (expectedUserId !== undefined && auth.getCurrentUser()?.id !== expectedUserId) {
+      throw new Error("登录账号已变更");
+    }
+  };
+  verifyUser();
+
   // 主动续期（不对 auth 路径和重试请求执行）
   if (!_isRetry && !path.includes("/auth/")) {
     await ensureFreshToken();
@@ -93,7 +102,7 @@ async function request<T>(
     "Content-Type": "application/json",
   };
   // Add Authorization header if logged in
-  const auth = await getAuth();
+  verifyUser();
   const token = auth.getAccessToken();
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
@@ -136,13 +145,24 @@ async function request<T>(
 
   // 401: try refresh once
   if (res.status === 401 && !_isRetry && !path.includes("/auth/")) {
+    verifyUser();
     const refreshed = await tryRefreshToken();
+    verifyUser();
     if (refreshed) {
-      return request<T>(method, path, body, true);
+      return request<T>(method, path, body, true, expectedUserId);
     }
     // Refresh failed — clear auth（会触发 auth:logout 事件）and throw
     await auth.logout("token_expired");
     throw new Error("登录已过期，请重新登录");
+  }
+
+  if (!res.ok) {
+    const err = ct.includes("application/json")
+      ? await res.json().catch(() => null)
+      : null;
+    const e = new Error(err?.error ?? `API error ${res.status}`) as Error & { status?: number };
+    e.status = res.status;
+    throw e;
   }
 
   // 非 JSON 响应：body 已在上方 HTML 守卫处读取（nonJsonBody），此处复用
@@ -160,37 +180,30 @@ async function request<T>(
     }
   }
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    // 携带 HTTP status，供调用方区分 401/403/503 等权限类错误（ops-dashboard 场景 4.x/5.3）
-    const e = new Error(err.error ?? `API error ${res.status}`) as Error & { status?: number };
-    e.status = res.status;
-    throw e;
-  }
-
   return res.json();
 }
 
-let _refreshPromise: Promise<boolean> | null = null;
+let pendingRefresh: { token: string; promise: Promise<boolean> } | null = null;
 
 async function tryRefreshToken(): Promise<boolean> {
-  // 复用正在进行的 refresh，防止并发竞态
-  if (_refreshPromise) return _refreshPromise;
-  _refreshPromise = doRefresh();
+  const auth = await getAuth();
+  const token = auth.getRefreshTokenValue();
+  if (!token) return false;
+  if (pendingRefresh?.token === token) return pendingRefresh.promise;
+  const promise = doRefresh(auth, token);
+  pendingRefresh = { token, promise };
   try {
-    return await _refreshPromise;
+    return await promise;
   } finally {
-    _refreshPromise = null;
+    if (pendingRefresh?.promise === promise) pendingRefresh = null;
   }
 }
 
-async function doRefresh(): Promise<boolean> {
+async function doRefresh(auth: Awaited<ReturnType<typeof getAuth>>, token: string): Promise<boolean> {
   try {
-    const auth = await getAuth();
-    const rt = auth.getRefreshTokenValue();
-    if (!rt) return false;
     const { refreshToken } = await import("./api/auth");
-    const result = await refreshToken(rt);
+    const result = await refreshToken(token);
+    if (auth.getRefreshTokenValue() !== token) return false;
     await auth.updateTokens(result.accessToken, result.refreshToken);
     return true;
   } catch {
@@ -199,9 +212,9 @@ async function doRefresh(): Promise<boolean> {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
-  post: <T>(path: string, body?: any) => request<T>("POST", path, body),
+  get: <T>(path: string, expectedUserId?: string) => request<T>("GET", path, undefined, false, expectedUserId),
+  post: <T>(path: string, body?: any, expectedUserId?: string) => request<T>("POST", path, body, false, expectedUserId),
   put: <T>(path: string, body?: any) => request<T>("PUT", path, body),
-  patch: <T>(path: string, body?: any) => request<T>("PATCH", path, body),
-  delete: <T>(path: string, body?: any) => request<T>("DELETE", path, body),
+  patch: <T>(path: string, body?: any, expectedUserId?: string) => request<T>("PATCH", path, body, false, expectedUserId),
+  delete: <T>(path: string, body?: any, expectedUserId?: string) => request<T>("DELETE", path, body, false, expectedUserId),
 };

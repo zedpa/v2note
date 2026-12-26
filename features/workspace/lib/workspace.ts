@@ -1,4 +1,5 @@
 import { getItem, setItem, removeItem } from "@/shared/lib/storage";
+import { timestampToLocalCalendarDate } from "@/shared/lib/calendar-date";
 
 const PREFIX = "ws:";
 
@@ -35,10 +36,11 @@ export async function setEntries(
 }
 
 /**
- * Add a single entry for today.
+ * Add a single entry to the local calendar date of its timestamp.
  */
 export async function addEntry(entry: WorkspaceEntry): Promise<void> {
-  const date = entry.createdAt.split("T")[0];
+  const date = timestampToLocalCalendarDate(entry.createdAt);
+  if (!date) throw new Error("Invalid workspace entry timestamp");
   const entries = await getEntries(date);
   entries.push(entry);
   await setEntries(date, entries);

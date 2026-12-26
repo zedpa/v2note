@@ -15,6 +15,7 @@ export interface ToolContext {
   deviceId: string;
   userId?: string;
   sessionId: string;
+  source?: "mcp";
   planId?: string;
   /** 对话历史（由 registry 注入，save_conversation 等工具需要） */
   getMessages?: () => Array<{ role: string; content: string }>;

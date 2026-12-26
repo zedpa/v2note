@@ -1,0 +1,43 @@
+path,lines,class,status,reference,scope
+CLAUDE.md,3-32,D,retired,package.json,概述与文件位置可从代码查询
+CLAUDE.md,33-45,J,retired,,旧六阶段与文档拆分流程
+CLAUDE.md,46-52,E,partial,scripts/sdd-gate.sh,仅追踪仍然新增或改动的规格回写
+CLAUDE.md,53-56,E,partial,scripts/spec-lint.ts,格式校验不证明语义
+CLAUDE.md,57-64,J,retired,,评审时机与沟通
+CLAUDE.md,65-72,J,example,e2e/mobile-todo-swipe.spec.ts,可见行为测试样例不约束作者
+CLAUDE.md,73-88,J,retired,,旧角色与阶段
+CLAUDE.md,89-102,E,study-only,reports/context/scorecard.json,仅本轮隔离记录
+CLAUDE.md,103-117,E,partial,.github/workflows/ci.yml,前后端单测与实验室浏览器检查未覆盖全部历史 E2E
+CLAUDE.md,118-120,E,gate,.github/workflows/ci.yml,前端类型检查改为阻断
+CLAUDE.md,121-165,J,retired,,复盘模板与自动提交流程
+CLAUDE.md,166-178,D,retired,,旧索引及自动注入
+CLAUDE.md,179,E,study-only,reports/context/scorecard.json,角色隔离仅验证本次消融
+CLAUDE.md,180,E,partial,scripts/check-secrets.mjs,已识别模式的暂存区检测
+CLAUDE.md,181,E,candidate,,软硬删除语义未做统一强制
+CLAUDE.md,182,E,partial,.github/workflows/ci.yml,全量单元测试
+CLAUDE.md,183-184,J,retired,,旧角色绑定
+CLAUDE.md,185,E,example,e2e/mobile-text-composition.spec.ts,首次提示状态隔离
+CLAUDE.md,186,E,partial,scripts/start-local.ps1,校验与复用本地服务
+CLAUDE.md,187-198,J,retired,,报告习惯与旧风险分级
+CLAUDE.md,199-203,D,source,vitest.config.ts,前端测试运行环境
+CLAUDE.md,204,E,partial,scripts/check-contracts.mjs,仅阻止丢弃 async forEach 回调结果
+CLAUDE.md,205,E,partial,tools/interaction-lab/studio.test.mjs,隔离真实网络
+CLAUDE.md,206,E,candidate,,未逐条强制历史规格映射
+CLAUDE.md,207,D,source,package.json,测试命令
+CLAUDE.md,208-213,J,retired,,顺序和口头完成声明
+CLAUDE.md,214,E,gate,.github/workflows/ci.yml,类型检查
+CLAUDE.md,215,E,retired,,旧子仓库限制
+CLAUDE.md,216-219,D,source,tsconfig.json,strict
+CLAUDE.md,220-222,J,retired,,风格取舍
+CLAUDE.md,223,E,candidate,,异步错误传播未整体强制
+CLAUDE.md,224-225,D,source,tsconfig.json,路径别名
+CLAUDE.md,226-235,E,partial,gateway/src/lib/tz.ts,日历转换已验证但未检查全部数据库时间列
+CLAUDE.md,236-238,E,partial,tools/context-audit/contracts.test.mjs,同步游标含时区边界
+CLAUDE.md,239-243,E,partial,gateway/src/lib/tz.test.ts,校验带偏移时刻及本地日历日期
+CLAUDE.md,244-248,E,gate,scripts/pitfall-lint.ts,剥离时区及 ISO 日期截断常见写法
+CLAUDE.md,249-250,E,candidate,,locale 与所有时间拼接尚未强制
+CLAUDE.md,251-257,E,gate,tools/context-audit/contracts.test.mjs,正负例
+CLAUDE.md,258-259,E,partial,scripts/check-contracts.mjs,完整时间戳允许使用 new Date
+CLAUDE.md,260-269,D,source,gateway/src/lib/tz.ts,工具函数示例
+CLAUDE.md,270-275,J,product,GOAL.md,产品取舍与用户验收
+CLAUDE.md,276,E,candidate,,未在本轮验证素材排序

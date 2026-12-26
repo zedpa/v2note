@@ -1,0 +1,35 @@
+{
+  "id": "f5a9682271",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 4,
+  "total": 18,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "reason": "Tracks touch identity, handles cancellation and multitouch, and removes all listeners. A stable drag origin and settled-open flag preserve continued dragging and parent callbacks. Visuals and public API remain unchanged. Centralized settling replaces fragile phase and offset mirrors.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "id": "2843ba1274",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 4,
+  "total": 18,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "reason": "Tracks touch identity, handles cancellation and multitouch interruptions, and removes all four listeners. Continued drags use the rendered offset, with consistent settling and parent callbacks. Visuals and public API remain unchanged. Centralized settling and gesture-local state replace fragile phase tracking.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

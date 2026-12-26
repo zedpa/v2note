@@ -18,8 +18,8 @@
  * 退出码：0=全过 / 1=有违规
  */
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
-import { join, relative, basename } from "node:path";
-import { execSync } from "node:child_process";
+import { join, relative, basename, resolve } from "node:path";
+import { execFileSync, execSync } from "node:child_process";
 
 const REPO = process.cwd();
 const SPECS_DIR = join(REPO, "specs");
@@ -139,8 +139,10 @@ function findScenarios(lines: string[]): Array<{ title: string; startLine: numbe
   return scenes;
 }
 
-function lintFile(path: string): Violation[] {
-  const text = readFileSync(path, "utf-8");
+function lintFile(path: string, staged: boolean): Violation[] {
+  const text = staged
+    ? execFileSync("git", ["show", `:${relative(REPO, path).replaceAll("\\", "/")}`], { cwd: REPO, encoding: "utf-8" })
+    : readFileSync(path, "utf-8");
   const lines = text.split("\n");
   const rel = relative(REPO, path);
   const fn = basename(path);
@@ -276,7 +278,14 @@ function collectChangedSpecs(): string[] {
 
 function collectTargets(argv: string[]): string[] {
   const args = argv.filter((a) => !a.startsWith("--"));
-  if (args.length > 0) return args.map((p) => (p.startsWith("/") ? p : join(REPO, p)));
+  if (args.length > 0) return args.map((p) => resolve(REPO, p));
+
+  if (argv.includes("--staged")) {
+    const files = execFileSync("git", [
+      "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z", "--", "specs/", ":(exclude)specs/_archive/",
+    ], { cwd: REPO, encoding: "utf-8" });
+    return files.split("\0").filter((path) => path.endsWith(".md")).map((path) => join(REPO, path));
+  }
 
   if (argv.includes("--changed")) return collectChangedSpecs();
 
@@ -293,14 +302,15 @@ function collectTargets(argv: string[]): string[] {
       }
     }
   };
-  walk(SPECS_DIR);
+  if (existsSync(SPECS_DIR)) walk(SPECS_DIR);
   return out;
 }
 
 function main() {
-  const targets = collectTargets(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const targets = collectTargets(argv);
   const all: Violation[] = [];
-  for (const f of targets) all.push(...lintFile(f));
+  for (const f of targets) all.push(...lintFile(f, argv.includes("--staged")));
 
   const errors = all.filter((x) => x.severity === "error");
   const warns = all.filter((x) => x.severity === "warn");

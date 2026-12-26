@@ -14,7 +14,7 @@ export function getLocalToday(): string {
 
 /** 将时间戳字符串转为本地 YYYY-MM-DD */
 export function toLocalDate(ts: string): string {
-  return toLocalDateStr(new Date(ts));
+  return toLocalDateStr(parseScheduledTime(ts));
 }
 
 /**
@@ -23,5 +23,9 @@ export function toLocalDate(ts: string): string {
  * 直接用 new Date() 解析，浏览器会自动转为本地时区。
  */
 export function parseScheduledTime(ts: string): Date {
-  return new Date(ts);
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(ts) ? `${ts}T00:00:00` : ts);
+}
+
+export function toLocalClockTime(date: Date): string {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

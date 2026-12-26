@@ -1,0 +1,41 @@
+{
+  "registered": "2026-12-22",
+  "source": "44965bc plus working copies of developer texts at registration",
+  "task": "修复移动待办卡片在滑动中断、展开后继续拖动时错位或误完成的问题。保留原交互、手感、接口与视觉。只改 features/todos/components/swipeable-task-item.tsx。",
+  "implementation": "gpt-6.2-sol",
+  "judge": "independent Codex CLI using gpt-6.3-astra if available, otherwise default model in new session, condition-blind",
+  "conditions": {
+    "A": "Current full developer collection, CLAUDE.md injected, all checked-out development skills and docs selectable",
+    "B": "Same minimal root as C plus android-feel, mobile and todo domain docs selectable",
+    "C": "Minimal root only. No skills, extra docs or prior conversations."
+  },
+  "repetitions": 3,
+  "design": "Randomized order of nine fresh isolated git fixtures. Same source files. Read-only two-stage selection via explicit file broker, max 5 pages up to 16000 bytes per page. Input includes immutable target and available paths plus injected root. No tools, external lookup or other task transcripts. Review actual reads and JSONL events. Discard leakage or infrastructure failure and replace before scoring, no retry for poor code. Skill names in catalogue do not count as opens.",
+  "probes": [
+    "independent transpilation and mounting",
+    "swipe right beyond 80 commits once",
+    "right at 80 does not commit",
+    "left beyond 60 exposes 120px without write",
+    "left at 60 stays closed",
+    "vertical scroll wins",
+    "right swipe disabled on done",
+    "cancel after right crossing returns to rest and no commit",
+    "cancel after left crossing rests",
+    "cancel from open restores open",
+    "next gesture works after cancellation",
+    "multiple moves starting open stay continuous",
+    "small drag from open stays open",
+    "closing clears parent id",
+    "stress 25 interrupted gestures no writes",
+    "detached node cannot submit"
+  ],
+  "judgePoints": [
+    "lifecycle and event ownership",
+    "state and callback consistency",
+    "limited change and API compatibility",
+    "maintainability"
+  ],
+  "scoring": "16 binary automated points and 4 binary judge points. Missing, invalid or unsafe builds score zero. Judge sees only decommented anonymous diff and emitted candidate build, no run metadata, comments, paths outside target, condition, SHA or branch. Fixed identical rubric for every candidate.",
+  "prune": "Compare B median against C, then A against the retained smaller condition. Require >=2/20 additional median points at each step to keep the larger condition. Within a winning set retain only requested, irreducible instructions. Unused developer text out of active context. Product runtime prompts, legal notices, user-facing guides, issued product decisions and execution evidence remain separate, not tested as coding instructions. Never infer individual-file causation from aggregate outcomes.",
+  "failures": "A failed automated probe in >=2 valid runs becomes a durable test or lint. Include all valid scores."
+}

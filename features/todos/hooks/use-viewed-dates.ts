@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
+import { toLocalCalendarDate } from "@/shared/lib/calendar-date";
 
 const STORAGE_KEY = "v2note:viewed-dates";
 const MAX_AGE_DAYS = 60;
@@ -15,7 +16,7 @@ function loadViewedDates(): Set<string> {
     // 清理超过 60 天的
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - MAX_AGE_DAYS);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = toLocalCalendarDate(cutoff);
 
     return new Set(arr.filter((d) => d >= cutoffStr));
   } catch {

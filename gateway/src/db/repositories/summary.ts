@@ -1,5 +1,4 @@
-import { query, queryOne } from "../pool.js";
-import { execute } from "../pool.js";
+import { execute, query, queryOne, type Queryable } from "../pool.js";
 
 export interface Summary {
   id: string;
@@ -31,7 +30,7 @@ export async function create(fields: {
   title?: string;
   short_summary?: string;
   long_summary?: string;
-}): Promise<Summary> {
+}, client?: Queryable): Promise<Summary> {
   const row = await queryOne<Summary>(
     `INSERT INTO summary (record_id, title, short_summary, long_summary)
      VALUES ($1, $2, $3, $4) RETURNING *`,
@@ -41,6 +40,7 @@ export async function create(fields: {
       fields.short_summary ?? "",
       fields.long_summary ?? "",
     ],
+    client,
   );
   return row!;
 }

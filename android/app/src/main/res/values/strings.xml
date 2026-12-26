@@ -4,4 +4,8 @@
     <string name="title_activity_main">念念有路</string>
     <string name="package_name">com.v2note.app</string>
     <string name="custom_url_scheme">com.v2note.app</string>
+    <string name="accessibility_capture_label">念念有路快捷录入</string>
+    <string name="accessibility_capture_summary">打开语音或文字录入</string>
+    <string name="accessibility_capture_voice">语音录入</string>
+    <string name="accessibility_capture_text">文字录入</string>
 </resources>

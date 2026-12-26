@@ -58,21 +58,24 @@ export function useAudioRecorder() {
     const bridge = getHarmonyBridge();
     if (!bridge?.audio) throw new Error("Harmony audio bridge unavailable");
     const meta = await bridge.audio.stop();
-    // 分段获取全部 PCM 数据（每段 32KB）
+    if (!Number.isSafeInteger(meta.totalBytes) || meta.totalBytes < 0) {
+      throw new Error("Invalid Harmony recording byte count");
+    }
+    // 原生端独立编码每段。先按字节拼接，避免将段尾的 Base64 填充留在中间。
     const segments: string[] = [];
     const SEGMENT_SIZE = 32768;
     let offset = 0;
     while (offset < meta.totalBytes) {
       const len = Math.min(SEGMENT_SIZE, meta.totalBytes - offset);
-      const b64 = await bridge.audio.getData(offset, len);
-      if (!b64) break;
-      segments.push(b64);
-      // 用实际解码长度推进 offset，防止尾段不足 len 时多跳
-      const actualBytes = Math.ceil(b64.length * 3 / 4);
-      offset += actualBytes;
+      const bytes = atob(await bridge.audio.getData(offset, len));
+      if (bytes.length === 0 || bytes.length > len) {
+        throw new Error(`Invalid Harmony recording chunk at byte offset ${offset}`);
+      }
+      segments.push(bytes);
+      offset += bytes.length;
     }
     return {
-      base64: segments.join(""),
+      base64: btoa(segments.join("")),
       mimeType: "audio/pcm",
       duration: meta.duration,
     };

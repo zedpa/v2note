@@ -1,0 +1,35 @@
+{
+  "id": "c46ac5da1e",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 4,
+  "total": 18,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "reason": "All four touch listeners have matching cleanup. Cancellation restores the settled position without firing actions. Continued drags use the rendered offset, and closing an open row clears parent state. Visuals and public API are preserved. Centralized settling and distinct gesture and settled state replace redundant phase tracking.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

@@ -2,21 +2,23 @@
 
 import { Check } from "lucide-react";
 import type { TodoDTO } from "../lib/todo-types";
-import { toLocalDate, getLocalToday } from "../lib/date-utils";
+import { getLocalToday, parseScheduledTime, toLocalDateStr, toLocalClockTime } from "../lib/date-utils";
 
 interface TaskItemProps {
   todo: TodoDTO;
   onToggle: (id: string) => void;
   onPress?: (todo: TodoDTO) => void;
+  showStartTime?: boolean;
 }
 
-export function TaskItem({ todo, onToggle, onPress }: TaskItemProps) {
+export function TaskItem({ todo, onToggle, onPress, showStartTime }: TaskItemProps) {
   const isDone = todo.done;
   const priority = todo.priority ?? 3;
 
   // 格式化日期显示
-  const dateLabel = todo.scheduled_start
-    ? formatRelativeDate(todo.scheduled_start)
+  const start = todo.scheduled_start ? parseScheduledTime(todo.scheduled_start) : null;
+  const dateLabel = start && Number.isFinite(start.getTime())
+    ? (showStartTime ? toLocalClockTime(start) : formatRelativeDate(start))
     : null;
 
   const durationLabel = todo.estimated_minutes
@@ -91,15 +93,14 @@ export function TaskItem({ todo, onToggle, onPress }: TaskItemProps) {
   );
 }
 
-function formatRelativeDate(isoString: string): string {
-  const date = new Date(isoString);
+function formatRelativeDate(date: Date): string {
   const today = new Date();
   const tomorrow = new Date(today);
   tomorrow.setDate(tomorrow.getDate() + 1);
 
-  const dateStr = toLocalDate(isoString);
+  const dateStr = toLocalDateStr(date);
   const todayStr = getLocalToday();
-  const tomorrowStr = toLocalDate(tomorrow.toISOString());
+  const tomorrowStr = toLocalDateStr(tomorrow);
 
   if (dateStr === todayStr) return "今天";
   if (dateStr === tomorrowStr) return "明天";

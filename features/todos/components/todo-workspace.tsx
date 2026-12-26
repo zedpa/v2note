@@ -8,7 +8,6 @@ import type { TodoDTO } from "../lib/todo-types";
 import { TimeView } from "./time-view";
 import { ProjectView } from "./project-view";
 import { TodoEditSheet } from "./todo-edit-sheet";
-import { showUndoToast } from "../hooks/use-undo-toast";
 
 export type ViewMode = "time" | "project";
 
@@ -30,45 +29,6 @@ export function TodoWorkspace({ onOpenChat, viewMode = "time", onRegisterRefresh
   const [editTodo, setEditTodo] = useState<TodoDTO | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [swipeOpenId, setSwipeOpenId] = useState<string | null>(null);
-
-  /** 右滑完成 + 撤销 Toast */
-  const handleSwipeToggle = useCallback(
-    (id: string) => {
-      store.toggle(id);
-      const todo = store.allTodos.find((t) => t.id === id);
-      showUndoToast({
-        message: `已完成「${todo?.text?.slice(0, 15) ?? "待办"}」`,
-        onUndo: () => store.undoToggle(id),
-      });
-    },
-    [store],
-  );
-
-  /** 左滑推迟 */
-  const handlePostpone = useCallback(
-    (id: string) => {
-      store.postpone(id);
-      const todo = store.allTodos.find((t) => t.id === id);
-      showUndoToast({
-        message: `已推迟「${todo?.text?.slice(0, 15) ?? "待办"}」到明天`,
-        onUndo: () => { store.refresh(); },
-      });
-    },
-    [store],
-  );
-
-  /** 左滑删除 + 撤销 Toast */
-  const handleRemove = useCallback(
-    (id: string) => {
-      const todo = store.allTodos.find((t) => t.id === id);
-      store.remove(id);
-      showUndoToast({
-        message: `已删除「${todo?.text?.slice(0, 15) ?? "待办"}」`,
-        onUndo: () => store.undoRemove(),
-      });
-    },
-    [store],
-  );
 
   const handlePress = useCallback((todo: TodoDTO) => {
     setEditTodo(todo);
@@ -109,11 +69,11 @@ export function TodoWorkspace({ onOpenChat, viewMode = "time", onRegisterRefresh
           selectedDate={store.selectedDate}
           onDateChange={store.setSelectedDate}
           timeSlotGroups={store.timeSlotGroups}
-          onToggle={handleSwipeToggle}
+          onToggle={store.toggle}
           onPress={handlePress}
           onCreate={store.create}
-          onPostpone={handlePostpone}
-          onRemove={handleRemove}
+          onPostpone={store.postpone}
+          onRemove={store.remove}
           swipeOpenId={swipeOpenId}
           onSwipeOpenChange={setSwipeOpenId}
           projects={store.projects}
@@ -124,11 +84,11 @@ export function TodoWorkspace({ onOpenChat, viewMode = "time", onRegisterRefresh
       ) : (
         <ProjectView
           projectGroups={store.projectGroups}
-          onToggle={handleSwipeToggle}
+          onToggle={store.toggle}
           onPress={handlePress}
           onCreate={store.create}
-          onPostpone={handlePostpone}
-          onRemove={handleRemove}
+          onPostpone={store.postpone}
+          onRemove={store.remove}
           swipeOpenId={swipeOpenId}
           onSwipeOpenChange={setSwipeOpenId}
           projects={store.projects}
@@ -137,10 +97,12 @@ export function TodoWorkspace({ onOpenChat, viewMode = "time", onRegisterRefresh
 
       {/* 编辑 Sheet */}
       <TodoEditSheet
-        todo={editTodo}
+        key={editTodo?.id}
+        todo={store.allTodos.find((todo) => todo.id === editTodo?.id) ?? null}
         open={editOpen}
         onClose={handleEditClose}
-        onUpdated={store.refresh}
+        onUpdate={store.update}
+        onRemove={store.remove}
         onAskAI={onOpenChat}
       />
     </div>

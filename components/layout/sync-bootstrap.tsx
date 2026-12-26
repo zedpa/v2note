@@ -25,8 +25,12 @@ import {
 import {
   startFloatingBubble,
   checkOverlayPermission,
+  onBubbleStateChanged,
   onRecordingComplete,
 } from "@/features/capture/lib/floating-capture";
+import { getCurrentUser } from "@/shared/lib/auth";
+import { readCaptureCloudChoice } from "@/shared/lib/capture-cloud-choice";
+import { getOrCreateGuestBatchId } from "@/shared/lib/guest-session";
 import { donateAllShortcuts } from "@/features/capture/lib/siri-shortcuts";
 import { createPushCapture, type ChatPushClient } from "@/shared/lib/capture-push";
 // §8：静态导入以便在 startSyncOrchestrator 调用点同步注入 subscribeWsStatus /
@@ -92,6 +96,7 @@ export function SyncBootstrap() {
       refreshAuth,
       ensureWs,
       pushCapture,
+      requireDiaryCloudGrant: true,
       // §8：懒绑定需要知道当前登录用户以回填 userId。
       // 使用动态 import 避免 auth 模块的静态导入改变加载顺序。
       getCurrentUser: () => {
@@ -333,9 +338,26 @@ export function SyncBootstrap() {
 
     // Spec #131 B4: 悬浮气泡录音完成 → 读取 PCM → 写入 capture-store → 触发同步
     let removeBubbleListener: (() => void) | null = null;
+    let removeBubbleStateListener: (() => void) | null = null;
     (async () => {
       try {
+        let bubbleScope: { userId: string | null; guestBatchId: string | null; cloudGrant: string | null } | null = null;
+        const stateListener = await onBubbleStateChanged(({ state }) => {
+          if (state === "recording") {
+            const userId = getCurrentUser()?.id ?? null;
+            bubbleScope = {
+              userId,
+              guestBatchId: userId ? null : getOrCreateGuestBatchId(),
+              cloudGrant: readCaptureCloudChoice(userId)?.grant ?? null,
+            };
+          } else if (state === "idle") {
+            bubbleScope = null;
+          }
+        });
+        if (stateListener) removeBubbleStateListener = () => stateListener.remove();
         const listener = await onRecordingComplete(async (data) => {
+          const scope = bubbleScope;
+          bubbleScope = null;
           try {
             const { Filesystem, Directory } = await import("@capacitor/filesystem");
             // 原生侧返回绝对路径如 /data/.../cache/capture_xxx.pcm
@@ -356,8 +378,6 @@ export function SyncBootstrap() {
 
             // 写入 capture-store
             const { captureStore } = await import("@/shared/lib/capture-store");
-            const auth = await import("@/shared/lib/auth");
-            const user = auth.getCurrentUser();
             await captureStore.create({
               kind: "diary",
               text: null,
@@ -365,8 +385,10 @@ export function SyncBootstrap() {
               sourceContext: "floating_bubble",
               forceCommand: false,
               notebook: null,
-              userId: user?.id ?? null,
-              audioBlob: { pcmData, duration: data.durationMs },
+              userId: scope?.userId ?? null,
+              guestBatchId: scope?.guestBatchId ?? null,
+              recordingCloudGrant: scope?.cloudGrant ?? null,
+              audioBlob: { pcmData, duration: data.durationMs / 1000 },
             });
 
             // 触发同步
@@ -419,6 +441,7 @@ export function SyncBootstrap() {
       }
       removeAppUrlListener?.();
       removeBubbleListener?.();
+      removeBubbleStateListener?.();
       // C4 fix：cleanup dev-only 全局挂载点，避免 unmount/remount 后引用残留
       if (process.env.NODE_ENV !== "production" && typeof window !== "undefined") {
         const w = window as unknown as {

@@ -2,13 +2,15 @@ import { api } from "../api";
 import type { TodoDTO } from "@/features/todos/lib/todo-types";
 
 /** 获取所有待办（完整类型，不手动映射） */
-export async function listTodos(): Promise<TodoDTO[]> {
-  return api.get("/api/v1/todos");
+export async function listTodos(expectedUserId?: string): Promise<TodoDTO[]> {
+  const path = "/api/v1/todos";
+  return expectedUserId === undefined ? api.get(path) : api.get(path, expectedUserId);
 }
 
 /** 获取项目列表（level >= 1 的活跃目标/项目） */
-export async function listProjects(): Promise<TodoDTO[]> {
-  const data: any[] = await api.get("/api/v1/goals");
+export async function listProjects(expectedUserId?: string): Promise<TodoDTO[]> {
+  const path = "/api/v1/goals";
+  const data = expectedUserId === undefined ? await api.get<any[]>(path) : await api.get<any[]>(path, expectedUserId);
   return data.map((g) => ({
     ...g,
     text: g.title ?? g.text, // goals API 返回 title，统一为 text
@@ -32,8 +34,9 @@ export async function createTodo(fields: {
   reminder_types?: string[] | null;
   recurrence_rule?: string | null;
   recurrence_end?: string | null;
-}): Promise<{ id: string }> {
-  return api.post("/api/v1/todos", fields);
+}, expectedUserId?: string): Promise<{ id: string }> {
+  const path = "/api/v1/todos";
+  return expectedUserId === undefined ? api.post(path, fields) : api.post(path, fields, expectedUserId);
 }
 
 /** 更新待办 */
@@ -58,11 +61,22 @@ export async function updateTodo(
     recurrence_rule?: string | null;
     recurrence_end?: string | null;
   },
+  expectedUserId?: string,
 ): Promise<void> {
-  await api.patch(`/api/v1/todos/${id}`, fields);
+  const path = `/api/v1/todos/${id}`;
+  if (expectedUserId === undefined) {
+    await api.patch(path, fields);
+  } else {
+    await api.patch(path, fields, expectedUserId);
+  }
 }
 
 /** 删除待办 */
-export async function deleteTodo(id: string): Promise<void> {
-  await api.delete(`/api/v1/todos/${id}`);
+export async function deleteTodo(id: string, expectedUserId?: string): Promise<void> {
+  const path = `/api/v1/todos/${id}`;
+  if (expectedUserId === undefined) {
+    await api.delete(path);
+  } else {
+    await api.delete(path, undefined, expectedUserId);
+  }
 }

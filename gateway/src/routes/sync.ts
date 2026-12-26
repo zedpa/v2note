@@ -1,7 +1,18 @@
 import type { Router } from "../router.js";
-import { readBody, sendJson, getUserId } from "../lib/http-helpers.js";
+import { readBody, sendJson, sendError, getUserId } from "../lib/http-helpers.js";
 import { recordRepo } from "../db/repositories/index.js";
 import { query } from "../db/pool.js";
+
+const CURSOR_TIMESTAMP = /^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/;
+const CURSOR_RECORD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function isValidCursorTimestamp(value: string): boolean {
+  if (!CURSOR_TIMESTAMP.test(value)) return false;
+  const day = value.slice(0, 10);
+  const stamp = `${day}T00:00:00.000Z`;
+  const midnight = new Date(stamp);
+  return !Number.isNaN(midnight.getTime()) && midnight.toISOString() === stamp;
+}
 
 export function registerSyncRoutes(router: Router) {
   // Push sync entries
@@ -25,26 +36,29 @@ export function registerSyncRoutes(router: Router) {
     const userId = getUserId(req);
     const cursor = qp.cursor;
     const limit = 50;
-
-    const idCol = "user_id";
-    const idVal = userId;
-
-    let rows;
-    if (cursor) {
-      rows = await query(
-        `SELECT * FROM record WHERE ${idCol} = $1 AND created_at > $2
-         ORDER BY created_at ASC LIMIT $3`,
-        [idVal, cursor, limit],
-      );
-    } else {
-      rows = await query(
-        `SELECT * FROM record WHERE ${idCol} = $1
-         ORDER BY created_at ASC LIMIT $2`,
-        [idVal, limit],
-      );
+    const [timestamp, recordId, extra] = cursor?.split("|", 3) ?? [];
+    if (cursor !== undefined && (
+      !timestamp || !isValidCursorTimestamp(timestamp) ||
+      (recordId !== undefined && !CURSOR_RECORD_ID.test(recordId)) || extra !== undefined
+    )) {
+      sendError(res, "Invalid sync cursor", 400);
+      return;
     }
 
-    const newCursor = rows.length > 0 ? rows[rows.length - 1].created_at : cursor ?? null;
-    sendJson(res, { records: rows, cursor: newCursor });
+    // A legacy timestamp has no record ID, so records must have a later created_at.
+    const rows = await query<Record<string, unknown> & { sync_cursor: string }>(
+      `SELECT record.*,
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || id::text AS sync_cursor
+       FROM record
+       WHERE user_id = $1
+         AND ($2::timestamptz IS NULL OR (created_at, id) > ($2::timestamptz, $3::uuid))
+       ORDER BY created_at ASC, id ASC
+       LIMIT $4`,
+      [userId, timestamp ?? null, recordId ?? null, limit],
+    );
+
+    const records = rows.map(({ sync_cursor: _cursor, ...record }) => record);
+    const newCursor = rows.at(-1)?.sync_cursor ?? cursor ?? null;
+    sendJson(res, { records, cursor: newCursor });
   });
 }

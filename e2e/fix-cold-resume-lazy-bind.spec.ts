@@ -124,10 +124,9 @@ async function installWsBlocker(page: Page) {
       return new RealWebSocket(url);
     } as unknown as typeof WebSocket;
     // 保留构造常量
-    (window as unknown as { WebSocket: typeof WebSocket }).WebSocket.CONNECTING = 0;
-    (window as unknown as { WebSocket: typeof WebSocket }).WebSocket.OPEN = 1;
-    (window as unknown as { WebSocket: typeof WebSocket }).WebSocket.CLOSING = 2;
-    (window as unknown as { WebSocket: typeof WebSocket }).WebSocket.CLOSED = 3;
+    for (const name of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"] as const) {
+      Object.defineProperty(window.WebSocket, name, { value: RealWebSocket[name], enumerable: true });
+    }
   });
 }
 

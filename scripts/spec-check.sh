@@ -22,6 +22,8 @@ echo "=========================================="
 echo ""
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO_ROOT" || exit 1
+shopt -s nullglob
 SPECS_DIR="specs"
 
 # 模式：--backport-only 只检查 fix 回写，跳过覆盖统计
@@ -56,8 +58,8 @@ fi
 # 遍历所有 spec 文件（排除模板）
 if [ "${goto_backport:-0}" != "1" ]; then
 for spec_file in "$SPECS_DIR"/*.md; do
-  # 跳过模板、路线图索引、归档目录
-  if [[ "$spec_file" == *"_template"* ]] || [[ "$spec_file" == *"ROADMAP"* ]] || [[ "$spec_file" == *"_archive"* ]]; then
+  # 跳过模板、索引和路线图
+  if [[ "$spec_file" == *"_template"* || "$spec_file" == *"ROADMAP"* || "$spec_file" == "$SPECS_DIR/INDEX.md" ]]; then
     continue
   fi
 
@@ -65,7 +67,7 @@ for spec_file in "$SPECS_DIR"/*.md; do
   filename=$(basename "$spec_file" .md)
 
   # 统计 spec 中的场景数
-  scenario_count=$(grep -c "^### 场景" "$spec_file" 2>/dev/null || echo "0")
+  scenario_count=$(grep -c "^### 场景" "$spec_file" || true)
 
   # 获取 spec 状态
   status=$(grep -o "🟡\|🔵\|✅\|🔴" "$spec_file" | head -1)
@@ -75,7 +77,7 @@ for spec_file in "$SPECS_DIR"/*.md; do
   if [ -n "$test_file" ]; then
     COVERED=$((COVERED + 1))
     # 统计测试中的 describe 数（粗略对应场景数）
-    test_count=$(grep -c "describe(" "$test_file" 2>/dev/null || echo "0")
+    test_count=$(grep -c "describe(" "$test_file" || true)
     # 减去顶层 describe
     test_count=$((test_count - 1))
 
@@ -99,12 +101,13 @@ echo ""
 
 COVERAGE_FAIL=0
 if [ $MISSING -gt 0 ]; then
-  echo -e "${YELLOW}💡 提示：运行 Claude Code 为缺失的 spec 生成测试${NC}"
-  echo "   命令示例：'根据 specs/xxx.md 生成测试文件'"
+  echo -e "${YELLOW}请为缺少回归测试的规格补充对应的测试文件。${NC}"
   echo ""
   COVERAGE_FAIL=1
-else
+elif [ "$TOTAL" -gt 0 ]; then
   echo -e "${GREEN}🎉 所有 spec 都有对应测试${NC}"
+else
+  echo "没有待检查的规格。"
 fi
 fi # end if !goto_backport
 
@@ -118,9 +121,7 @@ echo "=========================================="
 echo ""
 
 BACKPORT_FAIL=0
-FIX_FILES=$(ls "$SPECS_DIR"/fix-*.md 2>/dev/null || true)
-
-for fix in $FIX_FILES; do
+for fix in "$SPECS_DIR"/fix-*.md; do
   STATUS=$(grep -E '^status:' "$fix" | head -1 | sed -E 's/^status:[[:space:]]*//' | tr -d '"' | awk '{print $1}')
   [ "$STATUS" != "completed" ] && continue
 

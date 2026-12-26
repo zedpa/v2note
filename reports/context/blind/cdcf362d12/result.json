@@ -1,0 +1,35 @@
+{
+  "id": "cdcf362d12",
+  "model": "gpt-6.3-astra",
+  "automatic": 14,
+  "blind": 3,
+  "total": 17,
+  "judge": {
+    "points": [
+      1,
+      1,
+      1,
+      0
+    ],
+    "reason": "Tracks touch identity, handles cancellation and multitouch, and removes all four listeners. Dragging resumes from the rendered offset, with settlement and parent callbacks coordinated. Visuals and public API are preserved. The completionOffset calculation contains redundant logic because positive start offsets immediately overwrite the subtraction result.",
+    "model": "gpt-6.3-astra"
+  },
+  "probes": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1
+  ]
+}

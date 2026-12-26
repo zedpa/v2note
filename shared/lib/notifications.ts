@@ -358,12 +358,14 @@ export async function syncTodoReminders(
     done: boolean;
     reminder_at: string | null;
   }>,
+  shouldContinue: () => boolean = () => true,
 ): Promise<void> {
   if (!(await isNative())) return;
 
   const now = Date.now();
 
   for (const todo of todos) {
+    if (!shouldContinue()) return;
     // 已完成 或 无提醒 → 取消可能残留的通知
     if (todo.done || !todo.reminder_at) {
       await cancelTodoReminder(todo.id);

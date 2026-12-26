@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { getPlatform } from "@/shared/lib/platform";
 import { getHarmonyBridge } from "@/shared/lib/harmony-bridge";
 
@@ -29,15 +29,36 @@ export function usePCMRecorder() {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const startTimeRef = useRef(0);
   const activeRef = useRef(false);
+  const generationRef = useRef(0);
+  const stopRef = useRef<Promise<number> | null>(null);
+  const finishFlushRef = useRef<(() => void) | null>(null);
   // 鸿蒙模式：保存回调引用，停止时一次性发送全部 PCM
   const harmonyCallbacksRef = useRef<PCMRecorderCallbacks | null>(null);
 
+  const releaseAudio = useCallback(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    if (workletRef.current) {
+      workletRef.current.port.onmessage = null;
+      workletRef.current.disconnect();
+      workletRef.current = null;
+    }
+    contextRef.current?.close().catch(() => {});
+    contextRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    activeRef.current = false;
+    setIsRecording(false);
+    setDuration(0);
+  }, []);
+
   const startRecording = useCallback(async (callbacks: PCMRecorderCallbacks) => {
-    if (activeRef.current) {
+    if (activeRef.current || stopRef.current) {
       console.log("[usePCMRecorder] Already active, skipping duplicate start");
       return;
     }
     activeRef.current = true;
+    const generation = ++generationRef.current;
 
     const platform = getPlatform();
 
@@ -47,10 +68,12 @@ export function usePCMRecorder() {
         if (!bridge?.audio) throw new Error("Harmony audio bridge unavailable");
 
         const granted = await bridge.audio.requestPermission();
+        if (generation !== generationRef.current) return;
         if (!granted) throw new Error("Microphone permission denied");
 
         harmonyCallbacksRef.current = callbacks;
         await bridge.audio.startStream();
+        if (generation !== generationRef.current) return;
 
         setIsRecording(true);
         setDuration(0);
@@ -59,6 +82,7 @@ export function usePCMRecorder() {
           setDuration(Math.floor((Date.now() - startTimeRef.current) / 1000));
         }, 1000);
       } catch (err: any) {
+        if (generation !== generationRef.current) return;
         activeRef.current = false;
         harmonyCallbacksRef.current = null;
         callbacks.onError(new Error(`[harmony] ${err.message ?? "unknown"}`));
@@ -78,6 +102,10 @@ export function usePCMRecorder() {
           noiseSuppression: true,
         },
       });
+      if (generation !== generationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       step = "AudioContext";
@@ -87,6 +115,7 @@ export function usePCMRecorder() {
 
       step = "addModule";
       await ctx.audioWorklet.addModule("/worklets/pcm-processor.js");
+      if (generation !== generationRef.current) return;
 
       step = "connect";
       const source = ctx.createMediaStreamSource(stream);
@@ -96,10 +125,12 @@ export function usePCMRecorder() {
       workletRef.current = worklet;
 
       worklet.port.onmessage = (event) => {
-        if (event.data.byteLength > 0 && Math.random() < 0.01) {
-           console.log(`[usePCMRecorder] Received chunk: ${event.data.byteLength} bytes`);
+        if (generation !== generationRef.current) return;
+        if (event.data?.type === "flushed") {
+          finishFlushRef.current?.();
+        } else if (event.data instanceof ArrayBuffer && event.data.byteLength > 0) {
+          callbacks.onPCMData(event.data);
         }
-        callbacks.onPCMData(event.data);
       };
 
       source.connect(worklet);
@@ -112,82 +143,100 @@ export function usePCMRecorder() {
         setDuration(Math.floor((Date.now() - startTimeRef.current) / 1000));
       }, 1000);
     } catch (err: any) {
-      activeRef.current = false;
+      if (generation !== generationRef.current) return;
+      releaseAudio();
       callbacks.onError(new Error(`[${step}] ${err.message ?? "unknown"}`));
     }
-  }, []);
+  }, [releaseAudio]);
 
-  const stopRecording = useCallback(async (): Promise<number> => {
-    activeRef.current = false;
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+  const stopRecording = useCallback((): Promise<number> => {
+    if (stopRef.current) return stopRef.current;
+    if (!activeRef.current) return Promise.resolve(0);
+    const generation = generationRef.current;
+    const stop = async () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
 
-    const finalDuration = Math.floor((Date.now() - startTimeRef.current) / 1000);
+      const finalDuration = Math.floor((Date.now() - startTimeRef.current) / 1000);
 
-    const platform = getPlatform();
-    if (platform === "harmony") {
-      // 鸿蒙：停止录音，然后分段获取 PCM 数据
-      const callbacks = harmonyCallbacksRef.current;
-      harmonyCallbacksRef.current = null;
-      const bridge = getHarmonyBridge();
-      if (bridge?.audio && callbacks) {
-        try {
-          const meta = await bridge.audio.stop();
-          console.log(`[usePCMRecorder] Harmony stop: duration=${meta.duration}s, totalBytes=${meta.totalBytes}`);
+      const platform = getPlatform();
+      if (platform === "harmony") {
+        // 鸿蒙：停止录音，然后分段获取 PCM 数据
+        const callbacks = harmonyCallbacksRef.current;
+        harmonyCallbacksRef.current = null;
+        const bridge = getHarmonyBridge();
+        if (bridge?.audio && callbacks) {
+          try {
+            const meta = await bridge.audio.stop();
+            console.log(`[usePCMRecorder] Harmony stop: duration=${meta.duration}s, totalBytes=${meta.totalBytes}`);
 
-          if (meta.totalBytes > 0) {
-            // 分段获取 PCM 数据（每段 32KB）
-            const SEGMENT_SIZE = 32768;
-            let offset = 0;
-            let chunksSent = 0;
-            while (offset < meta.totalBytes) {
-              const len = Math.min(SEGMENT_SIZE, meta.totalBytes - offset);
-              const b64 = await bridge.audio.getData(offset, len);
-              if (!b64) break;
-              const pcm = base64ToArrayBuffer(b64);
-              callbacks.onPCMData(pcm);
-              offset += pcm.byteLength;
-              chunksSent++;
+            if (meta.totalBytes > 0) {
+              // 分段获取 PCM 数据（每段 32KB）
+              const SEGMENT_SIZE = 32768;
+              let offset = 0;
+              let chunksSent = 0;
+              while (offset < meta.totalBytes && generation === generationRef.current) {
+                const len = Math.min(SEGMENT_SIZE, meta.totalBytes - offset);
+                const b64 = await bridge.audio.getData(offset, len);
+                if (!b64 || generation !== generationRef.current) break;
+                const pcm = base64ToArrayBuffer(b64);
+                callbacks.onPCMData(pcm);
+                offset += pcm.byteLength;
+                chunksSent++;
+              }
+              console.log(`[usePCMRecorder] Harmony: sent ${offset} bytes in ${chunksSent} segments`);
             }
-            console.log(`[usePCMRecorder] Harmony: sent ${offset} bytes in ${chunksSent} segments`);
+          } catch (err) {
+            console.error("[usePCMRecorder] Harmony stop error:", err);
           }
-        } catch (err) {
-          console.error("[usePCMRecorder] Harmony stop error:", err);
         }
+      } else if (workletRef.current) {
+        const port = workletRef.current.port;
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timeout);
+            finishFlushRef.current = null;
+            resolve();
+          };
+          const timeout = setTimeout(finish, 120);
+          finishFlushRef.current = finish;
+          try {
+            port.postMessage({ type: "flush" });
+          } catch {
+            finish();
+          }
+          streamRef.current?.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+        });
       }
-    } else {
-      // Web cleanup
-      if (workletRef.current) {
-        workletRef.current.disconnect();
-        workletRef.current = null;
-      }
-      if (contextRef.current) {
-        contextRef.current.close().catch(() => {});
-        contextRef.current = null;
-      }
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-    }
 
-    setIsRecording(false);
-    setDuration(0);
-
-    return finalDuration;
-  }, []);
+      if (generation === generationRef.current) {
+        ++generationRef.current;
+        releaseAudio();
+      }
+      return finalDuration;
+    };
+    stopRef.current = stop().finally(() => {
+      stopRef.current = null;
+    });
+    return stopRef.current;
+  }, [releaseAudio]);
 
   const cancelRecording = useCallback(() => {
+    ++generationRef.current;
+    finishFlushRef.current?.();
     const platform = getPlatform();
-    if (platform === "harmony") {
+    if (platform === "harmony" && activeRef.current) {
       harmonyCallbacksRef.current = null;
       const bridge = getHarmonyBridge();
       bridge?.audio?.cancel().catch(() => {});
     }
-    stopRecording();
-  }, [stopRecording]);
+    releaseAudio();
+  }, [releaseAudio]);
+
+  useEffect(() => cancelRecording, [cancelRecording]);
 
   return {
     isRecording,

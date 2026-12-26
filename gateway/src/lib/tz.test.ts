@@ -1,5 +1,23 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { today, daysAgo, daysLater, toLocalDate, todayRange, dayRange, weekRange, monthRange, APP_TZ } from "./tz.js";
+import { resolveCalendarDate } from "./tz.js";
+
+describe("语音和搜索的日期参数", () => {
+  it.each([
+    ["2024-02-29", "2024-02-29"],
+    ["2026-04-20T23:45:00", "2026-04-20"],
+    ["2026-04-20T16:00:00Z", "2026-04-21"],
+    ["2026-04-20T21:30:00-04:00", "2026-04-21"],
+    ["2026-04-20T00:30:00+10:00", "2026-04-19"],
+    ["2026-04-20T08:30:00+08:00", "2026-04-20"],
+  ])("%s 归入 %s", (raw, expected) => {
+    expect(resolveCalendarDate(raw)).toBe(expected);
+  });
+  it.each(["", "2026-02-29", "2026-02-29T12:00:00Z", "2026-04-01Tgarbage",
+    "2026-04-25T23:60:00", "2026-05-05T27:45:00Z", "2026-04-20T12:00:00+31:00"])(
+    "不猜测非法日期 %s", raw => expect(resolveCalendarDate(raw)).toBeNull(),
+  );
+});
 
 describe("tz.ts — 统一时区工具", () => {
   afterEach(() => {
@@ -13,7 +31,7 @@ describe("tz.ts — 统一时区工具", () => {
       vi.setSystemTime(new Date("2026-04-07T18:00:00.000Z")); // UTC 4/7 18:00 = Shanghai 4/8 02:00
       expect(today()).toBe("2026-04-08");
       // 对比：toISOString 会返回错误的 UTC 日期
-      expect(new Date().toISOString().split("T")[0]).toBe("2026-04-07"); // 这就是 bug
+      expect(new Date().toISOString()).toBe("2026-04-07T18:00:00.000Z");
     });
 
     it("should_return_same_date_when_utc_and_local_agree", () => {

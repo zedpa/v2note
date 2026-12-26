@@ -1,0 +1,49 @@
+:root { --date-lab-header-height:47px; color-scheme:light; font:14px/1.4 system-ui,"Microsoft YaHei UI",sans-serif; color:#25211f; background:#16151a; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100svh; }
+button, input { font:inherit; }
+button { cursor:pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline:2px solid #dc7857; outline-offset:2px; }
+[hidden] { display:none!important; }
+.date-lab-header { width:min(100% - 24px,474px); min-height:47px; margin:auto; display:flex; align-items:center; justify-content:space-between; gap:8px; color:#d1cbd0; }
+.date-lab-header a { white-space:nowrap; text-decoration:none; color:inherit; font-size:11px; }
+.date-lab-header nav { display:flex; gap:2px; padding:3px; background:#242329; border:1px solid #35333a; border-radius:99px; }
+.date-lab-header nav a { padding:5px 9px; border-radius:99px; }
+.date-lab-header nav a[aria-current] { color:#fff7ee; background:#3a3335; }
+.date-sound { border:0; padding:7px; background:transparent; color:#a8a3aa; font-size:11px; white-space:nowrap; }
+.date-sound[aria-pressed=true] { color:#f0bba3; }
+#date-lab { width:min(100% - 16px,480px); margin:0 auto 8px; }
+[data-date-embedded] { --date-lab-header-height:0px; }
+[data-date-embedded] .date-lab-header { display:none; }
+[data-date-embedded] #date-lab { margin-top:6px; }
+.date-tasks { overflow:auto; min-height:0; overscroll-behavior:contain; scrollbar-width:thin; }
+.date-slot { display:grid; grid-template-columns:44px minmax(0,1fr); align-items:start; min-height:67px; padding:7px 0; border-top:1px solid #e9e1d8; }
+.date-slot time { font-size:10px; letter-spacing:.02em; padding-top:3px; color:#796f68; font-variant-numeric:tabular-nums; }
+.date-task-shell { position:relative; overflow:hidden; border-radius:10px; isolation:isolate; }
+.date-task-card { position:relative; display:flex; align-items:center; gap:9px; min-height:52px; padding:7px 10px; border-radius:10px; border-inline-start:3px solid var(--task-accent); background:var(--task-fill); touch-action:pan-y; user-select:none; }
+.date-task-card[data-color=mint] { --task-fill:#e0eee6; --task-accent:#448a73; }
+.date-task-card[data-color=lilac] { --task-fill:#ebe6f5; --task-accent:#8a70ad; }
+.date-task-card[data-color=apricot] { --task-fill:#f4e7d9; --task-accent:#ac714b; }
+.date-task-card strong { display:block; overflow-wrap:anywhere; font-size:13px; font-weight:650; }
+.date-task-card small { display:block; margin-top:2px; color:#6e6663; font-size:10px; }
+.date-task-card[data-done] strong { text-decoration:line-through; opacity:.68; }
+.date-task-check { flex:none; display:grid; place-items:center; width:28px; height:30px; margin-left:-3px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--task-accent); }
+.date-task-check:empty::before { content:""; width:12px; height:12px; border:1.25px solid currentColor; border-radius:50%; }
+.date-task-done, .date-task-actions { position:absolute; inset:0; display:flex; align-items:center; color:#fff; visibility:hidden; }
+.date-task-done { padding-left:11px; background:#34775b; font-size:12px; }
+.date-task-shell[data-right] .date-task-done, .date-task-shell[data-left] .date-task-actions { visibility:visible; }
+.date-task-actions { inset-inline-start:auto; align-items:stretch; }
+.date-task-actions button { width:52px; border:0; color:white; background:#975b22; padding:0; font-size:12px; }
+.date-task-actions button:last-child { background:#9b4947; }
+.date-empty { margin:0; padding:28px 12px 45px; border-top:1px solid #e9e1d8; color:#796f68; font-size:13px; text-align:center; }
+.date-notice { position:fixed; z-index:5; left:50%; bottom:16px; width:max-content; max-width:calc(100% - 24px); transform:translateX(-50%); display:flex; align-items:center; gap:14px; padding:4px 8px 4px 14px; color:#fff8f1; background:#272329; border:1px solid #4c3d40; border-radius:18px; box-shadow:0 6px 28px #0005; }
+.date-notice button { min-height:38px; border:0; border-radius:13px; background:#40343b; color:#ffd4c2; padding:0 12px; }
+.date-dialog { width:min(100% - 28px,428px); padding:18px; border:1px solid #dac9bb; border-radius:24px; color:#292321; background:#fff9f2; }
+.date-dialog::backdrop { background:#120e16a8; }
+.date-dialog form, .date-dialog label { display:grid; gap:7px; }
+.date-dialog form { gap:13px; }
+.date-dialog header { display:flex; align-items:center; justify-content:space-between; }
+.date-dialog h2 { margin:0; font-size:19px; }
+.date-dialog input { width:100%; min-height:42px; border:1px solid #d9cabe; border-radius:9px; padding:7px 10px; background:#fffdf9; color:#312720; }
+.date-dialog button { min-height:42px; border:0; border-radius:10px; background:#3a2d34; color:#fff9f2; }
+.date-dialog [data-close] { width:42px; background:transparent; color:#66483d; font-size:22px; }

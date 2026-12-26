@@ -72,6 +72,7 @@ export class ToolRegistry {
       return await def.handler(parsed.data, ctx);
     } catch (err: any) {
       console.error(`[tool-registry] Tool "${name}" error:`, err);
+      if (ctx.source === "mcp") return { success: false, message: "Tool execution failed" };
       return { success: false, message: `工具执行失败: ${err.message ?? String(err)}` };
     }
   }

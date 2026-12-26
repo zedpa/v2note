@@ -54,21 +54,13 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
-            修复 GitHub Issue #${{ github.event.issue.number }}:
-            标题: ${{ github.event.issue.title }}
-            内容: ${{ github.event.issue.body }}
+            Fix GitHub issue #${{ github.event.issue.number }} with the smallest change that addresses the reported behavior.
+            Title: ${{ github.event.issue.title }}
+            Description: ${{ github.event.issue.body }}
 
-            请按照 CLAUDE.md 中的 Bug 修复快捷流程执行:
-            1. 在 specs/ 下创建临时 fix-spec
-            2. 写回归测试（至少 1 个，标注 regression: fix-xxx）
-            3. 实现最小修复
-            4. 运行 pnpm test 确认通过
-            5. 创建 PR 并关联 Issue #${{ github.event.issue.number }}
-
-            重要约束:
-            - 严格遵循 CLAUDE.md 中的时区契约和已知陷阱
-            - 回归测试不可省略
-            - 如果不确定修复方案，在 Issue 中评论说明而不是强行修复
+            Reproduce the issue and add a regression test. Run the relevant tests with pnpm test.
+            Open a PR linked to this issue that explains the change and verification.
+            If the cause or fix is uncertain, comment on the issue with the findings and the open question.
           allowed_tools: "Bash(npm test:*),Bash(npx vitest:*),Bash(pnpm test:*),Bash(git:*),Read,Write,Edit,Glob,Grep"
 
       - name: Generate spec draft (P2)
@@ -77,17 +69,13 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
-            为 GitHub Issue #${{ github.event.issue.number }} 生成 spec 草案:
-            标题: ${{ github.event.issue.title }}
-            内容: ${{ github.event.issue.body }}
+            Draft the expected behavior for GitHub issue #${{ github.event.issue.number }}.
+            Title: ${{ github.event.issue.title }}
+            Description: ${{ github.event.issue.body }}
 
-            请按照 CLAUDE.md 的规范:
-            1. 读取 specs/INDEX.md 查找是否有匹配的 spec
-            2. 如果有，在已有 spec 中追加场景
-            3. 如果没有，基于 specs/_template.md 生成新 spec
-            4. 将 spec 内容作为 Issue comment 发布，不要创建 PR
-
-            输出格式: 直接在 Issue 中评论 spec 草案，等待人工确认
+            Read the relevant implementation and existing behavior notes. Describe the change,
+            its acceptance cases, likely impact, and open questions. Post the draft in an issue
+            comment for confirmation. Keep the repository unchanged for this draft.
           allowed_tools: "Read,Glob,Grep"
 
       - name: Skip batch (P3)

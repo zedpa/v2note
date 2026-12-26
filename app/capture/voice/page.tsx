@@ -17,15 +17,17 @@ import {
   SUCCESS_ANIMATION_MS,
 } from "@/features/capture/lib/quick-capture";
 import { parseCaptureUrl } from "@/features/capture/lib/capture-url-router";
-import { generateGuestBatchId } from "@/features/capture/lib/quick-capture";
+import { getCurrentUser, initAuth } from "@/shared/lib/auth";
+import { readCaptureCloudChoice } from "@/shared/lib/capture-cloud-choice";
+import { getOrCreateGuestBatchId } from "@/shared/lib/guest-session";
 
 function VoiceCapturePage() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { isRecording, duration, startRecording, stopRecording } = usePCMRecorder();
+  const { isRecording, duration, startRecording, stopRecording, cancelRecording } = usePCMRecorder();
 
   const [state, setState] = useState<
-    "init" | "recording" | "saving" | "success" | "cancelled" | "max_reached" | "error"
+    "init" | "recording" | "saving" | "success" | "cancelled" | "max_reached" | "error" | "save_failed"
   >("init");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -34,6 +36,9 @@ function VoiceCapturePage() {
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAudioTimeRef = useRef(Date.now());
   const guestBatchIdRef = useRef<string | null>(null);
+  const userIdRef = useRef<string | null>(null);
+  const recordingCloudGrantRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
 
   // 解析 URL 参数
   const sourceParam = searchParams.get("source");
@@ -41,28 +46,18 @@ function VoiceCapturePage() {
     `/capture/voice${sourceParam ? `?source=${sourceParam}` : ""}`,
   );
 
-  // 获取当前用户（延迟加载避免重量级依赖）
-  const userIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getCurrentUser } = require("@/shared/lib/auth") as {
-        getCurrentUser?: () => { id: string } | null;
-      };
-      userIdRef.current = getCurrentUser?.()?.id ?? null;
-    } catch {
-      userIdRef.current = null;
-    }
-    if (!userIdRef.current && !guestBatchIdRef.current) {
-      guestBatchIdRef.current = generateGuestBatchId();
-    }
-  }, []);
-
   // 自动开始录音
   useEffect(() => {
     if (state !== "init") return;
 
-    const timer = setTimeout(() => {
+    let active = true;
+    const timer = setTimeout(async () => {
+      await initAuth().catch(() => {});
+      if (!active) return;
+      const userId = getCurrentUser()?.id ?? null;
+      userIdRef.current = userId;
+      guestBatchIdRef.current = userId ? null : getOrCreateGuestBatchId();
+      recordingCloudGrantRef.current = readCaptureCloudChoice(userId)?.grant ?? null;
       chunksRef.current = [];
       startRecording({
         onPCMData: (chunk: ArrayBuffer) => {
@@ -76,7 +71,7 @@ function VoiceCapturePage() {
           if (msg.includes("permission") || msg.includes("notallowed") || msg.includes("not allowed")) {
             setErrorMsg("麦克风权限被拒绝，请在系统设置中允许使用麦克风");
           } else {
-            setErrorMsg(`录音启动失败: ${err.message}`);
+            setErrorMsg("无法开始录音，请检查麦克风或改用文字");
           }
           setState("error");
         },
@@ -84,9 +79,12 @@ function VoiceCapturePage() {
       setState("recording");
     }, 100); // 微延迟确保 mount 完成
 
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [state, startRecording]);
 
   // 录音时长上限计时器
   useEffect(() => {
@@ -111,7 +109,8 @@ function VoiceCapturePage() {
 
   // 完成录音并保存
   const handleFinish = useCallback(async () => {
-    if (state !== "recording" && state !== "max_reached") return;
+    if (savingRef.current || (state !== "recording" && state !== "max_reached" && state !== "save_failed")) return;
+    savingRef.current = true;
     setState("saving");
 
     try {
@@ -123,14 +122,25 @@ function VoiceCapturePage() {
     if (maxTimerRef.current) clearTimeout(maxTimerRef.current);
 
     try {
-      await saveVoiceCapture({
+      const result = await saveVoiceCapture({
         chunks: chunksRef.current,
         sourceContext: routeInfo.source,
         userId: userIdRef.current,
         guestBatchId: guestBatchIdRef.current,
+        recordingCloudGrant: recordingCloudGrantRef.current,
       });
+      if (!result.saved) {
+        savingRef.current = false;
+        setErrorMsg("录音太短，未保存");
+        setState("error");
+        return;
+      }
     } catch (e) {
       console.error("[voice-capture] save error:", e);
+      savingRef.current = false;
+      setErrorMsg("本机保存失败，仍可重试");
+      setState("save_failed");
+      return;
     }
 
     setState("success");
@@ -154,13 +164,9 @@ function VoiceCapturePage() {
     }
   }, [state, router]);
 
-  const confirmCancel = useCallback(async () => {
+  const confirmCancel = useCallback(() => {
     setShowConfirm(false);
-    try {
-      await stopRecording();
-    } catch {
-      // ignore
-    }
+    cancelRecording();
     if (maxTimerRef.current) clearTimeout(maxTimerRef.current);
     chunksRef.current = [];
     setState("cancelled");
@@ -169,8 +175,7 @@ function VoiceCapturePage() {
     } catch {
       router.push("/");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+  }, [cancelRecording, router]);
 
   const dismissConfirm = useCallback(() => {
     setShowConfirm(false);
@@ -278,19 +283,23 @@ function VoiceCapturePage() {
       )}
 
       {/* 错误状态（麦克风权限拒绝等） */}
-      {state === "error" && (
+      {(state === "error" || state === "save_failed") && (
         <div className="text-center px-8">
           <div className="mb-4 text-5xl">🎙️</div>
           <p className="mb-6 text-white text-lg">{errorMsg}</p>
           <div className="flex gap-4 justify-center">
             <button
-              onClick={() => router.push("/")}
+              onClick={() => router.push(state === "error" ? "/capture/text" : "/")}
               className="rounded-full bg-gray-700 px-6 py-3 text-white"
             >
-              返回
+              {state === "error" ? "改用文字" : "返回"}
             </button>
             <button
               onClick={() => {
+                if (state === "save_failed") {
+                  void handleFinish();
+                  return;
+                }
                 setState("init");
                 setErrorMsg(null);
               }}

@@ -120,7 +120,7 @@ export async function create(fields: {
   file_name?: string;
   /** 前端幂等键（localId）；见 fix-cold-resume-silent-loss §6 */
   client_id?: string | null;
-}): Promise<Record> {
+}, client?: Queryable): Promise<Record> {
   const row = await queryOne<Record>(
     `INSERT INTO record (device_id, user_id, status, source, source_type, audio_path, duration_seconds, location_text, notebook, file_url, file_name, client_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
@@ -138,6 +138,7 @@ export async function create(fields: {
       fields.file_name ?? null,
       fields.client_id ?? null,
     ],
+    client,
   );
   return row!;
 }
@@ -315,10 +316,11 @@ export async function incrementDigestAttempts(id: string): Promise<void> {
   );
 }
 
-export async function markDigested(id: string): Promise<void> {
+export async function markDigested(id: string, client?: Queryable): Promise<void> {
   await execute(
     `UPDATE record SET digested = true, digested_at = now(), updated_at = now() WHERE id = $1`,
     [id],
+    client,
   );
 }
 
@@ -428,9 +430,11 @@ export async function updateCompileStatus(
 export async function mergeMetadata(
   recordId: string,
   patch: { [key: string]: unknown },
+  client?: Queryable,
 ): Promise<void> {
   await execute(
     `UPDATE record SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb, updated_at = now() WHERE id = $2`,
     [JSON.stringify(patch), recordId],
+    client,
   );
 }

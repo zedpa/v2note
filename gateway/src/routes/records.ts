@@ -1,6 +1,6 @@
 import type { Router } from "../router.js";
 import { readBody, sendJson, sendError, getUserId } from "../lib/http-helpers.js";
-import { query as dbQuery } from "../db/pool.js";
+import { getPool, query as dbQuery } from "../db/pool.js";
 import {
   recordRepo,
   transcriptRepo,
@@ -12,6 +12,7 @@ import {
 import { processEntry } from "../handlers/process.js";
 import { getSignedUrl, isOssConfigured } from "../storage/oss.js";
 import { isValidClientId, isClientIdUniqueViolation } from "../lib/client-id.js";
+import { MAX_ASR_UPLOAD_BYTES } from "../lib/qwen-asr.js";
 import { getProactiveEngine } from "../proactive/engine.js";
 
 /**
@@ -174,8 +175,10 @@ export function registerRecordRoutes(router: Router) {
 
   // Get single record (with all associations)
   router.get("/api/v1/records/:id", async (req, res, params) => {
+    const userId = getUserId(req);
+    if (!userId) { sendError(res, "Unauthorized", 401); return; }
     const record = await recordRepo.findById(params.id);
-    if (!record) {
+    if (!record || record.user_id !== userId) {
       sendJson(res, { error: "Record not found" }, 404);
       return;
     }
@@ -265,53 +268,83 @@ export function registerRecordRoutes(router: Router) {
   router.post("/api/v1/records/:id/retry-audio", async (req, res, params) => {
     const userId = getUserId(req);
     if (!userId) { sendError(res, "Unauthorized", 401); return; }
+    if (process.env.GATEWAY_LOCAL_ONLY === "1") {
+      sendError(res, "本地网关未启用云端语音识别", 503);
+      return;
+    }
 
     const record = await recordRepo.findById(params.id);
-    if (!record) {
+    if (!record || record.user_id !== userId) {
       sendJson(res, { error: "Record not found" }, 404);
       return;
     }
-    if (record.status !== "pending_retry") {
-      sendJson(res, { error: "Record already processed" }, 409);
-      return;
-    }
 
+    let claim: string | undefined;
     try {
+      if (record.status !== "pending_retry") {
+        const existing = await transcriptRepo.findByRecordId(record.id);
+        if (existing?.text.trim()) {
+          sendJson(res, { recordId: record.id, transcript: existing.text });
+        } else {
+          sendError(res, "这条录音暂未完成识别，请稍后重试", 503);
+        }
+        return;
+      }
+
       // 读取 request body 为 Buffer（WAV 二进制数据）
       const chunks: Buffer[] = [];
+      let bytes = 0;
       for await (const chunk of req) {
-        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        const data = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        bytes += data.length;
+        if (bytes > MAX_ASR_UPLOAD_BYTES) {
+          sendError(res, "录音超过可识别的长度", 413);
+          return;
+        }
+        chunks.push(data);
       }
-      const wavBuffer = Buffer.concat(chunks);
+      const wavBuffer = Buffer.concat(chunks, bytes);
 
       if (wavBuffer.length < 100) {
         sendJson(res, { error: "Audio data too small" }, 400);
         return;
       }
 
-      // 更新 record 状态
-      await recordRepo.updateFields(record.id, { status: "processing" });
-
-      // 查询热词
-      const { getVocabularyIdForDevice } = await import("../cognitive/vocabulary-sync.js");
-      const vocabularyId = await getVocabularyIdForDevice(userId);
-
-      // 转写
-      const { transcribeAudioFile } = await import("../handlers/asr.js");
-      const transcript = await transcribeAudioFile(wavBuffer, vocabularyId);
-
-      if (!transcript.trim()) {
-        await recordRepo.updateFields(record.id, { status: "completed" });
-        sendJson(res, { recordId: record.id, transcript: "" });
+      const [claimed] = await dbQuery<{ claim: string }>(
+        `UPDATE record SET status = 'processing', updated_at = clock_timestamp()
+          WHERE id = $1 AND user_id = $2 AND status = 'pending_retry'
+          RETURNING updated_at::text AS claim`,
+        [record.id, userId],
+      );
+      if (!claimed) {
+        sendError(res, "录音状态已变更，请稍后重试", 503);
         return;
       }
+      claim = claimed.claim;
 
-      // 创建 transcript
-      await transcriptRepo.create({
-        record_id: record.id,
-        text: transcript,
-        language: "zh",
-      });
+      const { transcribeAudioFile } = await import("../handlers/asr.js");
+      const transcript = await transcribeAudioFile(wavBuffer, undefined, { userId });
+      if (!transcript.trim()) throw new Error("ASR returned no final transcript");
+
+      const client = await getPool().connect();
+      let discardClient = false;
+      try {
+        await client.query("BEGIN");
+        const saved = await client.query(
+          `UPDATE record SET updated_at = clock_timestamp()
+            WHERE id = $1 AND user_id = $2 AND status = 'processing' AND updated_at = $3::timestamptz`,
+          [record.id, userId, claim],
+        );
+        if (saved.rowCount !== 1) throw new Error("ASR retry claim no longer active");
+        await transcriptRepo.create({ record_id: record.id, text: transcript, language: "zh" }, client);
+        await client.query("COMMIT");
+        claim = undefined;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => { discardClient = true; });
+        throw err;
+      } finally {
+        client.release(discardClient);
+      }
 
       // 上传 OSS
       try {
@@ -353,30 +386,55 @@ export function registerRecordRoutes(router: Router) {
         });
 
       sendJson(res, { recordId: record.id, transcript });
-    } catch (err: any) {
-      console.error("[retry-audio] Failed:", err);
-      await recordRepo.updateFields(record.id, { status: "pending_retry" });
-      sendJson(res, { error: err.message }, 500);
+    } catch {
+      if (claim) {
+        // If the gateway exits mid-request, the stale-record sweeper releases the claim.
+        await dbQuery(
+          `UPDATE record SET status = 'pending_retry', updated_at = clock_timestamp()
+            WHERE id = $1 AND user_id = $2 AND status = 'processing' AND updated_at = $3::timestamptz`,
+          [record.id, userId, claim],
+        ).catch(() => console.warn(`[retry-audio] Claim recovery deferred for record ${record.id}`));
+      }
+      console.error(`[retry-audio] Failed for record ${record.id}`);
+      sendError(res, "语音识别失败，请重试", 500);
     }
   });
 
   // Create manual note (content + optional AI processing)
   // 支持 client_id 幂等（同 POST /records）：
-  //   - 命中已有 (userId, client_id) 直接回放，不重复写入 transcript/summary/tags
+  //   - 命中已有 (userId, client_id) 时，确认原文和摘要完整再回放
   //   - A2: 非法 client_id 忽略（走普通创建）
   //   - A1: create 并发撞 23505 → 回退 find 返回已有行，跳过 transcript/summary 重复写入
   router.post("/api/v1/records/manual", async (req, res) => {
     const userId = getUserId(req);
     if (!userId) { sendError(res, "Unauthorized", 401); return; }
-    const { content, tags, useAi, notebook, client_id } = await readBody<{
+    const { content, tags, useAi, notebook, client_id, created_at, source_type } = await readBody<{
       content: string;
       tags?: string[];
       useAi?: boolean;
       notebook?: string;
       client_id?: string;
+      created_at?: string;
+      source_type?: "think" | "material";
     }>(req);
 
+    if (source_type !== undefined && source_type !== "think" && source_type !== "material") {
+      sendError(res, "source_type must be 'think' or 'material'", 400);
+      return;
+    }
+
+    let capturedAt: string | undefined;
+    if (created_at !== undefined) {
+      const timestamp = typeof created_at === "string" ? Date.parse(created_at) : NaN;
+      if (!Number.isFinite(timestamp) || created_at !== new Date(timestamp).toISOString()) {
+        sendError(res, "created_at must be an ISO UTC timestamp with milliseconds", 400);
+        return;
+      }
+      capturedAt = created_at;
+    }
+
     // A2: client_id 格式校验
+    const shouldUseAi = useAi && process.env.GATEWAY_LOCAL_ONLY !== "1";
     let clientId: string | null = null;
     if (client_id !== undefined && client_id !== null) {
       if (isValidClientId(client_id)) {
@@ -391,56 +449,66 @@ export function registerRecordRoutes(router: Router) {
       }
     }
 
-    // 幂等短路
-    if (clientId) {
-      const existing = await recordRepo.findByClientId(userId, clientId);
-      if (existing) {
+    const replay = async (id: string) => {
+      const existing = await recordRepo.findByClientId(userId, id);
+      if (!existing) return false;
+      const [transcript, summary] = await Promise.all([
+        transcriptRepo.findByRecordId(existing.id),
+        summaryRepo.findByRecordId(existing.id),
+      ]);
+      if (!transcript || !summary) {
+        sendError(res, "已有记录保存不完整，无法确认同步成功。", 409);
+      } else {
         sendJson(res, { ...existing, id: existing.id, client_id: existing.client_id });
-        return;
       }
-    }
+      return true;
+    };
+    if (clientId && await replay(clientId)) return;
 
     let record;
     try {
-      record = await recordRepo.create({
-        device_id: undefined,
-        user_id: userId,
-        status: useAi ? "processing" : "completed",
-        source: "manual",
-        notebook: notebook || undefined,
-        client_id: clientId,
-      });
-    } catch (err) {
-      // A1: 并发 23505 → 回退 find，若命中则返回已有行并**跳过**后续 transcript/summary 写入
-      if (clientId && isClientIdUniqueViolation(err)) {
-        const existing = await recordRepo.findByClientId(userId, clientId);
-        if (existing) {
-          console.warn(
-            `[records/manual] 23505 race resolved by idempotent replay (user=${userId}, client_id=${clientId})`,
-          );
-          sendJson(res, { ...existing, id: existing.id, client_id: existing.client_id });
-          return;
+      const client = await getPool().connect();
+      let discardClient = false;
+      try {
+        await client.query("BEGIN");
+        record = await recordRepo.create({
+          user_id: userId,
+          status: shouldUseAi ? "processing" : "completed",
+          source: "manual",
+          source_type,
+          notebook: notebook || undefined,
+          client_id: clientId,
+        }, client);
+        await transcriptRepo.create({ record_id: record.id, text: content, language: "zh" }, client);
+        await summaryRepo.create({
+          record_id: record.id,
+          title: content.slice(0, 50),
+          short_summary: content,
+        }, client);
+
+        // 服务端 created_at 用于增量同步游标，本机录入时间单独存放。
+        if (capturedAt) await recordRepo.mergeMetadata(record.id, { captured_at: capturedAt }, client);
+
+        for (const tagName of tags?.slice(0, 5) ?? []) {
+          const tag = await tagRepo.upsert(tagName, client);
+          await tagRepo.addToRecord(record.id, tag.id, client);
         }
+
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => { discardClient = true; });
+        throw err;
+      } finally {
+        client.release(discardClient);
       }
+    } catch (err) {
+      // 并发请求可能先提交同一条记录。回滚并释放连接后才查询。
+      if (clientId && isClientIdUniqueViolation(err) && await replay(clientId)) return;
       throw err;
     }
 
-    await transcriptRepo.create({ record_id: record.id, text: content, language: "zh" });
-    await summaryRepo.create({
-      record_id: record.id,
-      title: content.slice(0, 50),
-      short_summary: content,
-    });
-
-    if (tags && tags.length > 0) {
-      for (const tagName of tags.slice(0, 5)) {
-        const tag = await tagRepo.upsert(tagName);
-        await tagRepo.addToRecord(record.id, tag.id);
-      }
-    }
-
     // Optional AI processing in background
-    if (useAi) {
+    if (shouldUseAi) {
       processEntry({
         text: content,
         deviceId: userId,

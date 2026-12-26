@@ -53,14 +53,9 @@ export interface ClaimResult {
 }
 
 export type ConflictAction =
-  /**
-   * M4：push-to-original 改名为 defer-to-original，语义更准确——
-   * 当前 session 并不真的"推送给原账号"，只是把该条目标为 captured + awaiting_original_account
-   * lastError，等原账号未来登录后 worker 才会真正推送。
-   *
-   * 旧别名 "push-to-original" 继续保留以兼容调用方；新代码应使用 "defer-to-original"。
-   */
+  /** 等待原账号登录。保留条目现状，不触发同步。 */
   | "defer-to-original"
+  /** 旧动作：保留归属，重置重试状态并唤醒同步。 */
   | "push-to-original"
   /** 保留本地：不做任何修改（等待原账号下次登录） */
   | "keep-local"
@@ -264,6 +259,7 @@ async function claimBatchCaptures(
  * 用户在冲突弹窗中选择一个动作后调用。
  *
  * action:
+ *   - "defer-to-original" → 保留条目现状，不触发同步
  *   - "push-to-original"  → 保持 userId 不变，重置 retry 计数并触发同步；
  *                           当前 session 下 push 会被 pushCapture 的 subject_mismatch
  *                           分支拒推并保留 captured，等原账号登录后处理。
@@ -278,7 +274,7 @@ export async function resolveConflict(
   const store = deps.store ?? captureStore;
   const trigger = deps.triggerSync ?? defaultTriggerSync;
 
-  if (action === "keep-local") {
+  if (action === "keep-local" || action === "defer-to-original") {
     return;
   }
 

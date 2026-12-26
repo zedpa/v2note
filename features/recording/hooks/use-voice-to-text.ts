@@ -5,6 +5,7 @@ import { usePCMRecorder } from "./use-pcm-recorder";
 import { getGatewayClient, type GatewayResponse } from "@/features/chat/lib/gateway-client";
 // §7.3: ASR 完成超时降级
 import { createAsrTimeoutMachine, type AsrTimeoutMachine } from "@/features/recording/lib/asr-timeout";
+import { createAsrSentences } from "@/features/recording/lib/asr-sentences";
 
 export interface UseVoiceToTextOptions {
   onTranscript: (text: string) => void;
@@ -29,12 +30,19 @@ export function useVoiceToText({
   const [recording, setRecording] = useState(false);
   const [confirmedText, setConfirmedText] = useState("");
   const [partialText, setPartialText] = useState("");
+  const [asrSentences] = useState(createAsrSentences);
+  const clearAsrPreview = useCallback(() => {
+    asrSentences.clear();
+    setConfirmedText("");
+    setPartialText("");
+  }, [asrSentences]);
   const recorder = usePCMRecorder();
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   const recordingRef = useRef(false);
+  const stoppingRef = useRef(false);
   const unsubRef = useRef<(() => void) | null>(null);
   // §7.3: asr.stop 发出后两级超时机
   const asrTimeoutRef = useRef<AsrTimeoutMachine | null>(null);
@@ -47,18 +55,19 @@ export function useVoiceToText({
         onErrorRef.current?.("录音已保存，转写将在联网后自动完成");
         setRecording(false);
         recordingRef.current = false;
-        setConfirmedText("");
-        setPartialText("");
+        clearAsrPreview();
         unsubRef.current?.();
         unsubRef.current = null;
       },
     });
     return () => {
       unsubRef.current?.();
+      unsubRef.current = null;
+      asrSentences.clear();
       asrTimeoutRef.current?.reset();
       asrTimeoutRef.current = null;
     };
-  }, []);
+  }, [asrSentences, clearAsrPreview]);
 
   const start = useCallback(async () => {
     if (recorder.isActive.current || recordingRef.current) return;
@@ -77,6 +86,7 @@ export function useVoiceToText({
         }
       }
 
+      clearAsrPreview();
       // 监听 ASR 消息
       unsubRef.current?.();
       unsubRef.current = client.onMessage((msg: GatewayResponse) => {
@@ -88,7 +98,7 @@ export function useVoiceToText({
             setPartialText(msg.payload.text);
             break;
           case "asr.sentence":
-            setConfirmedText((prev) => prev + msg.payload.text);
+            setConfirmedText(asrSentences.append(msg.payload));
             setPartialText("");
             break;
           case "asr.done": {
@@ -103,8 +113,7 @@ export function useVoiceToText({
             }
             setRecording(false);
             recordingRef.current = false;
-            setConfirmedText("");
-            setPartialText("");
+            clearAsrPreview();
             unsubRef.current?.();
             unsubRef.current = null;
             break;
@@ -115,8 +124,7 @@ export function useVoiceToText({
             onErrorRef.current?.(msg.payload.message || "语音识别失败");
             setRecording(false);
             recordingRef.current = false;
-            setConfirmedText("");
-            setPartialText("");
+            clearAsrPreview();
             unsubRef.current?.();
             unsubRef.current = null;
             break;
@@ -143,22 +151,28 @@ export function useVoiceToText({
           onErrorRef.current?.(`录音错误: ${err.message}`);
           setRecording(false);
           recordingRef.current = false;
+          clearAsrPreview();
         },
       });
 
       setRecording(true);
       recordingRef.current = true;
-      setConfirmedText("");
-      setPartialText("");
     } catch (err: any) {
       onErrorRef.current?.(`无法开始录音: ${err.message}`);
+      clearAsrPreview();
     }
-  }, [recorder, sourceContext]);
+  }, [asrSentences, clearAsrPreview, recorder, sourceContext]);
 
-  const stop = useCallback(() => {
-    if (!recordingRef.current) return;
-
-    recorder.stopRecording();
+  const stop = useCallback(async () => {
+    if (!recordingRef.current || stoppingRef.current) return;
+    const unsubscribe = unsubRef.current;
+    stoppingRef.current = true;
+    try {
+      await recorder.stopRecording();
+    } finally {
+      stoppingRef.current = false;
+    }
+    if (!recordingRef.current || unsubRef.current !== unsubscribe) return;
 
     const client = getGatewayClient();
     client.send({
@@ -176,8 +190,7 @@ export function useVoiceToText({
     recorder.cancelRecording();
     setRecording(false);
     recordingRef.current = false;
-    setConfirmedText("");
-    setPartialText("");
+    clearAsrPreview();
     // §7.3: 取消时清除等待中的 asr 超时
     asrTimeoutRef.current?.reset();
 
@@ -186,7 +199,7 @@ export function useVoiceToText({
 
     unsubRef.current?.();
     unsubRef.current = null;
-  }, [recorder]);
+  }, [recorder, clearAsrPreview]);
 
   return {
     recording,

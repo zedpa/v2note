@@ -1,0 +1,200 @@
+.dial-variant {
+  --dial-ink: #f7f2fd;
+  --dial-muted: #b8b4cf;
+  --dial-apricot: #ffd29b;
+  --dial-stroke: #a798dc41;
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  min-height: calc(100svh - var(--date-lab-header-height, 47px) - 8px);
+  width: 100%;
+  padding: 23px clamp(12px, 4.5vw, 22px) 19px;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 115% 56% at 66% 0%, #332b60 0%, transparent 77%),
+    radial-gradient(ellipse at 52% 51%, #1b193f 0%, #111126 74%);
+  color: var(--dial-ink);
+  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+}
+
+.dial-variant *, .dial-variant *::before, .dial-variant *::after { box-sizing: border-box; }
+:root[data-date-embedded] body:has(.dial-variant) { display: flow-root; }
+:root[data-date-embedded] .dial-variant { min-height: calc(100svh - var(--date-lab-header-height, 0px) - 14px); }
+.dial-variant h1, .dial-variant h2, .dial-variant p { margin: 0; }
+.dial-variant button { cursor: pointer; font: inherit; }
+.dial-variant button:focus-visible { outline: 2px solid var(--dial-apricot); outline-offset: 2px; }
+.dial-heading, .dial-readout, .dial-caption, .dial-agenda-heading { display: flex; align-items: center; justify-content: space-between; }
+.dial-heading { padding-bottom: 17px; border-bottom: 1px solid var(--dial-stroke); }
+.dial-heading h1 { font-size: 21px; font-weight: 650; line-height: 1.25; letter-spacing: .08em; }
+.dial-heading p { margin-top: 5px; color: var(--dial-muted); font-size: 11px; }
+.dial-heading button, .dial-readout button, .dial-agenda-heading button {
+  padding: 0 12px;
+  min-height: 36px;
+  border: 1px solid var(--dial-stroke);
+  border-radius: 22px;
+  background: #b1a2e713;
+  color: var(--dial-ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dial-heading button:active, .dial-agenda-heading button:active { background: #b1a2e734; }
+.dial-readout { margin-top: 14px; }
+.dial-readout > div { display: grid; gap: 3px; }
+.dial-date {
+  color: var(--dial-apricot);
+  font: 600 31px/1.09 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  letter-spacing: -.045em;
+  font-variant-numeric: tabular-nums;
+}
+.dial-week { color: var(--dial-muted); font-size: 12px; }
+.dial-readout button { border-color: #ffd29b70; background: #ffc0781a; color: var(--dial-apricot); }
+.dial-readout button:active { background: #ffc07837; }
+.dial-readout button span { padding-left: 2px; }
+.dial-readout button[data-no-free] { border-color: #a798dc70; }
+
+.dial-wheel {
+  --slide: 0;
+  position: relative;
+  height: 161px;
+  margin: 2px -3px 0;
+  isolation: isolate;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.dial-wheel[data-dragging], .dial-wheel[data-dragging] button { cursor: grabbing; }
+.dial-grooves {
+  position: absolute;
+  inset: 28px 0 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: 47% 47% 21% 21% / 64% 64% 37% 37%;
+  border: 1px solid #8a78c95b;
+  box-shadow: 0 2px #0c0a1e, 0 9px 16px #08061384, inset 0 2px #b1a1f23a;
+  background:
+    radial-gradient(ellipse 65% 84% at 50% 112%, transparent 57%, #aba0e33c 57.5%, transparent 58.5% 69%, #7766ae59 69.5%, transparent 71% 83%, #ab9ae244 83.5%, transparent 84.5%),
+    repeating-radial-gradient(ellipse 73% 95% at 50% 122%, #aea1e014 0 .7px, transparent 1.4px 5px),
+    radial-gradient(ellipse 58% 110% at 50% 132%, #35265f 18%, #272048 53%, #403469 77%, #282141 100%);
+}
+.dial-grooves::before {
+  content: "";
+  position: absolute;
+  width: 128%;
+  aspect-ratio: 1;
+  top: 3px;
+  left: -14%;
+  border-radius: 50%;
+  transform: scaleY(.57);
+  transform-origin: center top;
+  background:
+    radial-gradient(circle, transparent 0 83.5%, #a698de61 84%, transparent 84.4% 95%, #7f6daf85 95.3%, transparent 96%),
+    repeating-conic-gradient(from -.5deg, #a995da9c 0deg .45deg, transparent .45deg 2.9deg);
+  mask-image: radial-gradient(circle, transparent 0 85%, black 86% 100%);
+  opacity: .8;
+}
+.dial-grooves::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, #100c2a98, transparent 18% 82%, #100c2a98), linear-gradient(180deg, transparent 70%, #100d2580);
+}
+.dial-scale { position: absolute; inset: 28px 0 auto; pointer-events: none; }
+.dial-scale i {
+  position: absolute;
+  left: var(--tick-x);
+  top: var(--tick-y);
+  width: 1px;
+  height: 5px;
+  border-radius: 1px;
+  background: #d0c4f29a;
+  transform: translateX(-50%) rotate(var(--tick-angle));
+  transform-origin: center top;
+  box-shadow: 1px 0 #18102eab;
+}
+.dial-scale i[data-rank="mid"] { height: 8px; background: #dbd0feba; }
+.dial-scale i[data-rank="major"] { height: 12px; background: #f3dfc1d2; }
+.dial-scale i:nth-child(33) { background: var(--dial-apricot); }
+.dial-index { position: absolute; z-index: 2; left: 50%; top: 22px; height: 25px; width: 2px; background: linear-gradient(var(--dial-apricot), #ffb36719); box-shadow: 0 -3px 12px #ffb367ac; pointer-events: none; }
+.dial-index::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  background: var(--dial-apricot);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.dial-slots { position: absolute; inset: 53px 0 0; }
+.dial-slot {
+  position: absolute;
+  left: calc(50% + (var(--slot) + var(--slide)) * 13.5%);
+  top: var(--height, 0);
+  display: grid;
+  place-items: center;
+  gap: 3px;
+  width: 13.5%;
+  min-width: 40px;
+  height: 56px;
+  padding: 4px 0;
+  color: #e2dbfb;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  transform: translateX(-50%) rotate(var(--tilt, 0));
+  transition: left 230ms cubic-bezier(.15, .78, .27, 1), top 230ms ease-out, transform 230ms ease-out;
+}
+.dial-wheel[data-dragging] .dial-slot { transition: none; }
+.dial-slot-week { font-size: 10px; color: #d0c7ee; line-height: 1; white-space: nowrap; }
+.dial-slot strong { font: 650 17px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.dial-slot[aria-pressed="true"] { color: var(--dial-apricot); border-color: #ffc07253; background: linear-gradient(#ffcf8a28, #ffc47909); text-shadow: 0 0 15px #ffa95780; }
+.dial-slot[aria-pressed="true"] strong { font-size: 21px; }
+.dial-slot[data-today-mark="true"] .dial-slot-week { color: var(--dial-apricot); }
+.dial-activity { display: flex; gap: 2px; align-items: end; height: 6px; }
+.dial-activity i { width: 4px; height: 3px; border-radius: 2px; background: #bab2e23d; }
+.dial-activity i:nth-child(2) { height: 5px; }
+.dial-activity i:nth-child(3) { height: 6px; }
+.dial-slot:is([data-load="1"], [data-load="2"], [data-load="3"]) .dial-activity i:first-child,
+.dial-slot:is([data-load="2"], [data-load="3"]) .dial-activity i:nth-child(2),
+.dial-slot[data-load="3"] .dial-activity i:nth-child(3) { background: #c7bdf1; }
+.dial-caption { margin: 9px 2px 0; min-height: 15px; font-size: 11px; color: var(--dial-muted); }
+.dial-workload { color: var(--dial-apricot); }
+
+.dial-agenda { margin-top: 14px; padding-top: 9px; border-top: 1px solid var(--dial-stroke); }
+.dial-agenda-heading { margin: 0 0 7px; }
+.dial-agenda-heading h2 { font-size: 14px; font-weight: 650; letter-spacing: .08em; }
+.dial-agenda-heading button { color: var(--dial-apricot); }
+.dial-tasks { color: var(--dial-ink); }
+.dial-variant .date-slot, .dial-variant .date-empty { border-top-color: #9b8aca42; }
+.dial-variant .date-slot time { color: var(--dial-muted); font-variant-numeric: tabular-nums; }
+.dial-variant .date-task-card {
+  color: var(--dial-ink);
+  border: 1px solid #a798dc32;
+  background: #25223f;
+  box-shadow: inset 0 1px #ffffff10;
+}
+.dial-variant .date-task-card[data-color="mint"] { border-inline-start-color: #a1dcca9c; }
+.dial-variant .date-task-card[data-color="lilac"] { border-inline-start-color: #b7a4ff9c; }
+.dial-variant .date-task-card[data-color="apricot"] { border-inline-start-color: #ffd29ba8; }
+.dial-variant .date-task-card[data-done] { color: #c5bbdb; }
+.dial-variant .date-task-card small, .dial-variant .date-empty { color: var(--dial-muted); }
+.dial-variant .date-task-check { border-color: #b9a8e8a6; color: var(--dial-apricot); }
+.dial-variant[data-reduced="true"] *, .dial-variant[data-reduced="true"] *::before, .dial-variant[data-reduced="true"] *::after { animation: none !important; transition: none !important; }
+
+@media (min-height: 690px) {
+  .dial-variant { padding-top: 28px; }
+  .dial-heading { padding-bottom: 19px; }
+  .dial-readout { margin-top: 22px; }
+  .dial-date { font-size: 37px; }
+  .dial-wheel { margin-top: 7px; height: 183px; }
+  .dial-grooves { top: 30px; }
+  .dial-scale { top: 30px; }
+  .dial-slots { top: 65px; }
+  .dial-slot { height: 62px; }
+  .dial-agenda { margin-top: 20px; padding-top: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dial-slot { transition: none; }
+}

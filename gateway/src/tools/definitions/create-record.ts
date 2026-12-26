@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getPool } from "../../db/pool.js";
 import { recordRepo, transcriptRepo, summaryRepo } from "../../db/repositories/index.js";
 import type { ToolDefinition } from "../types.js";
 
@@ -17,52 +18,68 @@ export const createRecordTool: ToolDefinition = {
   autonomy: "notify",
   handler: async (args, ctx) => {
     const { content, title } = args;
+    const ownerId = ctx.userId ?? ctx.deviceId;
+    const ownerColumn = ctx.userId ? "user_id" : "device_id";
+    const recordTitle = title ?? content.slice(0, 50);
+    const client = await getPool().connect();
+    let discardClient = false;
 
     // 幂等性：60 秒内同用户同内容不重复创建（防 WebSocket 重连重放）
     try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [
+        `create_record:${ownerColumn}:${ownerId}`,
+        content,
+      ]);
       const recent = await transcriptRepo.findRecentByContent(
-        ctx.userId ?? ctx.deviceId,
+        ownerId,
         content,
         60,
+        ownerColumn,
+        client,
       );
       if (recent) {
+        await client.query("COMMIT");
         return {
           success: true,
           message: `日记已存在（刚刚创建的）: "${(title ?? content).slice(0, 30)}"`,
-          data: { record_id: recent.record_id, title: title ?? content.slice(0, 50) },
+          data: { record_id: recent.record_id, title: recordTitle },
         };
       }
-    } catch {
-      // 查询失败不阻塞创建
+      const record = await recordRepo.create({
+        device_id: ctx.source === "mcp" ? undefined : ctx.deviceId,
+        user_id: ctx.userId,
+        status: "completed",
+        source: "chat_tool",
+      }, client);
+
+      await transcriptRepo.create({
+        record_id: record.id,
+        text: content,
+        language: "zh",
+      }, client);
+
+      await summaryRepo.create({
+        record_id: record.id,
+        title: recordTitle,
+        short_summary: content,
+      }, client);
+
+      // 标记为已消化，避免 digest 管道重新处理（工具创建的记录已有完整 summary）
+      await recordRepo.markDigested(record.id, client);
+      await client.query("COMMIT");
+
+      return {
+        success: true,
+        message: `日记已创建: "${(title ?? content).slice(0, 30)}"`,
+        data: { record_id: record.id, title: recordTitle },
+        next_hint: "如果这条日记和某个目标相关，可用 create_link 关联",
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => { discardClient = true; });
+      throw err;
+    } finally {
+      client.release(discardClient);
     }
-
-    const record = await recordRepo.create({
-      device_id: ctx.deviceId,
-      user_id: ctx.userId,
-      status: "completed",
-      source: "chat_tool",
-    });
-
-    await transcriptRepo.create({
-      record_id: record.id,
-      text: content,
-      language: "zh",
-    });
-
-    await summaryRepo.create({
-      record_id: record.id,
-      title: title ?? content.slice(0, 50),
-      short_summary: content,
-    });
-
-    // 标记为已消化，避免 digest 管道重新处理（工具创建的记录已有完整 summary）
-    await recordRepo.markDigested(record.id);
-
-    return {
-      success: true,
-      message: `日记已创建: "${(title ?? content).slice(0, 30)}"`,
-      data: { record_id: record.id, title: title ?? content.slice(0, 50) },
-      next_hint: "如果这条日记和某个目标相关，可用 create_link 关联",
-    };
   },
 };

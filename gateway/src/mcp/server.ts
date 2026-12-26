@@ -13,7 +13,7 @@ import type { ToolContext } from "../tools/types.js";
 import { loadSkills } from "../skills/loader.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jsonSchema } from "ai";
+import { zodSchema } from "ai";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SKILLS_DIR = join(__dirname, "../../skills");
@@ -46,7 +46,7 @@ function rpcError(id: number | string | null, code: number, message: string): Js
 /**
  * Handle a single JSON-RPC request.
  */
-async function handleRpcRequest(req: JsonRpcRequest, deviceId: string, userId?: string): Promise<JsonRpcResponse> {
+async function handleRpcRequest(req: JsonRpcRequest, userId: string): Promise<JsonRpcResponse> {
   switch (req.method) {
     case "initialize":
       return rpcResult(req.id, {
@@ -63,7 +63,7 @@ async function handleRpcRequest(req: JsonRpcRequest, deviceId: string, userId?: 
       const toolList = registry.getAll().map((t) => ({
         name: t.name,
         description: t.description,
-        inputSchema: { type: "object" },  // MCP 简化 schema
+        inputSchema: zodSchema(t.parameters).jsonSchema,
       }));
 
       // Also expose skills as "info" tools (read-only skill prompts)
@@ -106,15 +106,21 @@ async function handleRpcRequest(req: JsonRpcRequest, deviceId: string, userId?: 
 
       // Handle registered tools via ToolRegistry
       const ctx: ToolContext = {
-        deviceId,
+        deviceId: userId,
         userId,
         sessionId: `mcp-${Date.now()}`,
+        source: "mcp",
       };
 
       const result = await registry.execute(toolName, args, ctx);
+      const hasStructuredResult = toolName === "create_record"
+        || (toolName === "search" && args.scope === "records");
       return rpcResult(req.id, {
         content: [{ type: "text", text: result.message }],
         isError: !result.success,
+        ...(hasStructuredResult && result.success && result.data
+          ? { structuredContent: result.data }
+          : {}),
       });
     }
 
@@ -128,20 +134,23 @@ async function handleRpcRequest(req: JsonRpcRequest, deviceId: string, userId?: 
  */
 export function registerMCPServerRoutes(router: Router) {
   router.post("/mcp", async (req, res) => {
+    let id: JsonRpcResponse["id"] = null;
     try {
       const userId = getUserId(req);
       if (!userId) { sendError(res, "Unauthorized", 401); return; }
       const body = await readBody<JsonRpcRequest>(req);
 
-      if (body.jsonrpc !== "2.0") {
-        sendJson(res, rpcError(body.id ?? null, -32600, "Invalid JSON-RPC version"));
+      if (typeof body?.id === "string" || typeof body?.id === "number") id = body.id;
+      if (body?.jsonrpc !== "2.0") {
+        sendJson(res, rpcError(id, -32600, "Invalid JSON-RPC version"));
         return;
       }
 
-      const response = await handleRpcRequest(body, userId, userId);
+      const response = await handleRpcRequest(body, userId);
       sendJson(res, response);
-    } catch (err: any) {
-      sendJson(res, rpcError(null, -32603, err.message));
+    } catch (err) {
+      console.error("[mcp-server] Request failed:", err);
+      sendJson(res, rpcError(id, -32603, "Internal error"));
     }
   });
 

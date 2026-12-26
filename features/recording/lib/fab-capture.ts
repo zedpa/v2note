@@ -69,6 +69,7 @@ export interface SaveFabCaptureInput {
    * client_id 幂等链路。缺省时由 store 内部 genId（现状不变）。
    */
   localId?: string;
+  recordingCloudGrant?: string | null;
 }
 
 export interface SaveFabCaptureDeps {
@@ -210,6 +211,7 @@ export async function saveFabCapture(
     userId: input.userId,
     // fix-recording-display-latency：显式 localId（= asr.start 的 clientId）
     localId: input.localId,
+    ...(input.recordingCloudGrant !== undefined && { recordingCloudGrant: input.recordingCloudGrant }),
     // Phase 8：guest 捕获必须带 batch id；已登录捕获不带
     guestBatchId: input.userId === null ? input.guestBatchId ?? null : null,
     audioBlob: {

@@ -50,6 +50,7 @@ import {
 import { dispatchIntents, type ReminderType } from "@/shared/lib/intent-dispatch";
 import SystemIntent from "@/shared/lib/system-intent";
 import { showUndoToast } from "@/features/todos/hooks/use-undo-toast";
+import { listRecords } from "@/shared/lib/api/records";
 import { trackAppOpen } from "@/shared/lib/event-tracker";
 import { getCommandDefs } from "@/features/commands/lib/registry";
 import { on } from "@/features/recording/lib/events";
@@ -85,6 +86,8 @@ type OverlayName =
   | "feedback"
   | null;
 
+type OnboardingPhase = "existing" | "seed" | "guide" | "new";
+
 export default function Page() {
   const router = useRouter();
   const { setTheme } = useTheme();
@@ -93,6 +96,8 @@ export default function Page() {
   const [authMode, setAuthMode] = useState<"login" | "register" | "forgot-password">("login");
   const [showSidebar, setShowSidebar] = useState(false);
   const [activeOverlay, setActiveOverlay] = useState<OverlayName>(null);
+  const activeOverlayRef = useRef(activeOverlay);
+  activeOverlayRef.current = activeOverlay;
   const [chatDateRange, setChatDateRange] = useState<{
     start: string;
     end: string;
@@ -192,50 +197,46 @@ export default function Page() {
     return () => document.removeEventListener("visibilitychange", onResume);
   }, [loggedIn, user?.id]);
 
-  // Onboarding state — 按用户维度判断，旧设备新用户也能触发冷启动
-  const [isFirstTime, setIsFirstTime] = useState(false);
-  const [showGuide, setShowGuide] = useState(false);
+  const userId = loggedIn ? user?.id : undefined;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const [onboarding, setOnboarding] = useState<{ userId: string; phase: OnboardingPhase }>();
+  const onboardingPhase = onboarding?.userId === userId ? onboarding?.phase : undefined;
+  const onboardingPhaseRef = useRef(onboardingPhase);
+  onboardingPhaseRef.current = onboardingPhase;
   useEffect(() => {
-    if (!loggedIn || !user?.id) return;
-    const key = `v2note:onboarded:${user.id}`;
-
-    // 1. 新格式 key 已标记 → 跳过
-    //    老用户升级路径（spec: fix-coach-mark-block-scroll 场景 3.1）：
-    //    若 guide-done 未写入则默认补写，**不**强弹 CoachMark，永久不再判断。
-    //    真正的新用户走 OnboardingSeed.onComplete/onSkip 显式触发 setShowGuide(true)。
-    if (localStorage.getItem(key) === "true") {
-      markGuideDoneIfOldUser(user.id, localStorage);
-      // C4 fix: 账号切换路径下 showGuide 可能已被前一账号置 true，
-      // 老用户分支命中必须显式关闭，否则破坏 spec 场景 3.1 "不强弹"承诺
-      setShowGuide(false);
+    if (!userId) {
+      setOnboarding(undefined);
+      setActiveOverlay(null);
+      setChatDateRange(null);
+      setChatInitialMessage(undefined);
+      setChatSkill(undefined);
       return;
     }
+    let cancelled = false;
+    const key = `v2note:onboarded:${userId}`;
 
-    // 2. 旧格式 key 兼容（代码升级前的标记）→ 迁移并跳过
-    if (localStorage.getItem("v2note:onboarded") === "true") {
-      localStorage.setItem(key, "true");
-      // 同 C4 修复：旧格式迁移也属于老用户路径
-      markGuideDoneIfOldUser(user.id, localStorage);
-      setShowGuide(false);
-      return;
-    }
-
-    // 3. localStorage 无记录 → 后端兜底：查询 onboarding 完成状态
-    api.get<{ done: boolean }>("/api/v1/onboarding/status")
-      .then((res) => {
-        if (res?.done) {
-          // 老用户已完成过 onboarding，标记 localStorage
-          localStorage.setItem(key, "true");
-        } else {
-          // 真正的新用户
-          setIsFirstTime(true);
-        }
-      })
-      .catch((err) => {
-        // 网络失败 → 不显示引导，下次打开重新检测
-        console.warn("[onboarding] status check failed:", err);
-      });
-  }, [loggedIn, user?.id]);
+    const checkOnboarding = async () => {
+      const onboardedLocally = localStorage.getItem(key) === "true";
+      const status = onboardedLocally ? null : await api.get<{ done: boolean }>("/api/v1/onboarding/status");
+      if (cancelled) return;
+      // 旧标记没有账号归属，当前用户有记录时才允许迁移。
+      const legacyUser = !onboardedLocally && !status?.done && localStorage.getItem("v2note:onboarded") === "true"
+        && (await listRecords({ limit: 1 })).length > 0;
+      if (cancelled) return;
+      if (onboardedLocally || status?.done || legacyUser) {
+        if (!onboardedLocally) localStorage.setItem(key, "true");
+        markGuideDoneIfOldUser(userId, localStorage);
+        setOnboarding({ userId, phase: "existing" });
+      } else {
+        setOnboarding({ userId, phase: "seed" });
+      }
+    };
+    checkOnboarding().catch((err) => {
+      if (!cancelled) console.warn("[onboarding] status check failed:", err);
+    });
+    return () => { cancelled = true; };
+  }, [userId]);
 
   useEffect(() => {
     initStatusBar();
@@ -243,37 +244,41 @@ export default function Page() {
 
   // ── 日报定时自动弹出（时间从 settings 读取） ──
   useEffect(() => {
-    if (!loggedIn) return;
+    if (onboardingPhase !== "existing" || window.innerWidth >= 768) return;
     let cancelled = false;
-    getSettings().then((s) => {
-      if (cancelled) return;
+    getSettings().then(async (s) => {
+      if (cancelled || activeOverlayRef.current) return;
       const now = new Date();
       const hour = now.getHours();
       const today = toLocalDateStr(now);
       const morningH = s.morningBriefingHour ?? 6;
       const eveningH = s.eveningSummaryHour ?? 22;
 
+      let report: OverlayName = null;
+      let key: string;
       if (hour >= morningH && hour < morningH + 8) {
         // 早报时段：morningH ~ morningH+8
-        const key = `v2note:morning_shown:${today}`;
-        if (!localStorage.getItem(key)) {
-          localStorage.setItem(key, "1");
-          setActiveOverlay("morning-briefing");
-        }
+        key = `v2note:morning_shown:${today}`;
+        report = "morning-briefing";
       } else if (hour >= eveningH || hour < 4) {
         // 晚报时段：eveningH ~ 次日4:00
         const eveningDate = hour < 4
           ? toLocalDateStr(new Date(now.getTime() - 86400000))
           : today;
-        const key = `v2note:evening_shown:${eveningDate}`;
-        if (!localStorage.getItem(key)) {
-          localStorage.setItem(key, "1");
-          setActiveOverlay("evening-summary");
-        }
+        key = `v2note:evening_shown:${eveningDate}`;
+        report = "evening-summary";
+      } else {
+        return;
       }
-    });
+
+      if (localStorage.getItem(key)) return;
+      const records = await listRecords({ limit: 1 });
+      if (cancelled || activeOverlayRef.current || !records.length) return;
+      localStorage.setItem(key, "1");
+      setActiveOverlay(report);
+    }).catch(() => {});
     return () => { cancelled = true; };
-  }, [loggedIn]);
+  }, [onboardingPhase, userId]);
 
   // ── 本地通知调度 + 点击跳转 + 前台抑制 ──
   useEffect(() => {
@@ -302,6 +307,8 @@ export default function Page() {
 
       // 监听通知点击 → 打开日报 或 跳转待办
       removeListener = await addNotificationClickListener((action) => {
+        const phase = onboardingPhaseRef.current;
+        if (action !== "todo-reminder" && (phase === undefined || phase === "seed" || phase === "guide")) return;
         if (action === "morning-briefing") {
           setActiveOverlay("morning-briefing");
         } else if (action === "evening-summary") {
@@ -322,8 +329,6 @@ export default function Page() {
   // ── CommandSheet: 用 ref 避免闭包捕获过期值 ──
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
-  const activeOverlayRef = useRef(activeOverlay);
-  activeOverlayRef.current = activeOverlay;
   const commandSheetOpenRef = useRef(commandSheetOpen);
   commandSheetOpenRef.current = commandSheetOpen;
 
@@ -839,24 +844,20 @@ export default function Page() {
     );
   }
 
-  if (isFirstTime) {
+  if (userId && onboardingPhase === "seed") {
+    const finishOnboarding = () => {
+      if (userIdRef.current !== userId) return;
+      localStorage.setItem(`v2note:onboarded:${userId}`, "true");
+      setOnboarding({ userId, phase: "guide" });
+    };
     return (
       <OnboardingSeed
+        key={userId}
         onComplete={() => {
-          if (user?.id) localStorage.setItem(`v2note:onboarded:${user.id}`, "true");
-          localStorage.setItem("v2note:onboarded", "true");
-          setIsFirstTime(false);
+          finishOnboarding();
           setTimeout(() => emit("recording:processed"), 500);
-          // 触发功能引导
-          setShowGuide(true);
         }}
-        onSkip={() => {
-          if (user?.id) localStorage.setItem(`v2note:onboarded:${user.id}`, "true");
-          localStorage.setItem("v2note:onboarded", "true");
-          setIsFirstTime(false);
-          // 触发功能引导
-          setShowGuide(true);
-        }}
+        onSkip={finishOnboarding}
       />
     );
   }
@@ -1028,11 +1029,13 @@ export default function Page() {
       <AnimatePresence mode="wait">
       {activeOverlay === "search" ? (
         <OverlayTransition motionKey="search">
-          <SearchView onClose={closeOverlay} />
+          <SearchView key={userId} onClose={closeOverlay} />
         </OverlayTransition>
-      ) : activeOverlay === "chat" && chatDateRange ? (
+      ) : activeOverlay === "chat" && chatDateRange && userId ? (
         <OverlayTransition motionKey="chat">
           <ChatView
+            key={userId}
+            userId={userId}
             dateRange={chatDateRange}
             onClose={() => {
               closeOverlay();
@@ -1146,7 +1149,7 @@ export default function Page() {
       </AnimatePresence>
 
       {/* 冷启动功能引导 Coach Mark */}
-      {showGuide && (
+      {userId && onboardingPhase === "guide" && !activeOverlay && (
         <CoachMark
           steps={[
             {
@@ -1161,8 +1164,8 @@ export default function Page() {
             },
           ]}
           onComplete={() => {
-            setShowGuide(false);
-            if (user?.id) localStorage.setItem(`v2note:guide-done:${user.id}`, "true");
+            setOnboarding({ userId, phase: "new" });
+            localStorage.setItem(`v2note:guide-done:${userId}`, "true");
           }}
         />
       )}

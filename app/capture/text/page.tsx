@@ -14,7 +14,8 @@ import {
   SUCCESS_ANIMATION_MS,
 } from "@/features/capture/lib/quick-capture";
 import { parseCaptureUrl } from "@/features/capture/lib/capture-url-router";
-import { generateGuestBatchId } from "@/features/capture/lib/quick-capture";
+import { getCurrentUser, initAuth } from "@/shared/lib/auth";
+import { getOrCreateGuestBatchId } from "@/shared/lib/guest-session";
 
 function TextCapturePage() {
   const searchParams = useSearchParams();
@@ -22,8 +23,9 @@ function TextCapturePage() {
 
   const [text, setText] = useState("");
   const [state, setState] = useState<"input" | "saving" | "success">("input");
+  const [saveError, setSaveError] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const guestBatchIdRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
 
   // 解析 URL 参数
   const sourceParam = searchParams.get("source");
@@ -47,38 +49,29 @@ function TextCapturePage() {
     return () => clearTimeout(timer);
   }, []);
 
-  // 获取当前用户
-  const userIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getCurrentUser } = require("@/shared/lib/auth") as {
-        getCurrentUser?: () => { id: string } | null;
-      };
-      userIdRef.current = getCurrentUser?.()?.id ?? null;
-    } catch {
-      userIdRef.current = null;
-    }
-    if (!userIdRef.current && !guestBatchIdRef.current) {
-      guestBatchIdRef.current = generateGuestBatchId();
-    }
-  }, []);
-
   // 发送
   const handleSend = useCallback(async () => {
-    if (!text.trim() || state !== "input") return;
+    if (!text.trim() || state !== "input" || savingRef.current) return;
 
+    savingRef.current = true;
+    setSaveError(false);
     setState("saving");
 
     try {
+      await initAuth();
+      const userId = getCurrentUser()?.id ?? null;
       await saveTextCapture({
         text,
         sourceContext: routeInfo.source,
-        userId: userIdRef.current,
-        guestBatchId: guestBatchIdRef.current,
+        userId,
+        guestBatchId: userId ? null : getOrCreateGuestBatchId(),
       });
     } catch (e) {
       console.error("[text-capture] save error:", e);
+      savingRef.current = false;
+      setSaveError(true);
+      setState("input");
+      return;
     }
 
     setState("success");
@@ -103,7 +96,7 @@ function TextCapturePage() {
   // 回车发送（Shift+Enter 换行）
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
         e.preventDefault();
         handleSend();
       }
@@ -150,13 +143,17 @@ function TextCapturePage() {
             <textarea
               ref={inputRef}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value);
+                setSaveError(false);
+              }}
               onKeyDown={handleKeyDown}
               placeholder="写下你的想法..."
               className="w-full h-full bg-transparent text-white text-lg resize-none outline-none placeholder:text-gray-500"
               autoFocus
             />
           </div>
+          {saveError && <p role="alert" className="p-4 text-sm text-red-300">本机保存失败，原文仍在输入框，可重试</p>}
         </>
       )}
 

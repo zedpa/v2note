@@ -1,0 +1,907 @@
+{
+  "registeredSHA256": "4bcfcd6a37049593fec0f3232003f8ccc7d8c4ab18eaed9a44cab1e4d1be5a9c",
+  "codeSHA256": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b",
+  "fixtures": [
+    {
+      "name": "d3e697e951",
+      "condition": "C",
+      "commit": "c3f0d7449afe2efb8b17da5feb35743ef59daade",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "bc383b1a4c",
+      "condition": "A",
+      "commit": "c7b3a31912d41a3de28c15f3a11a1640f11265fe",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "0e908cb2b8",
+      "condition": "C",
+      "commit": "f5fc998c9ae7f69893353ad4db498897414a4d69",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "cdcf362d12",
+      "condition": "B",
+      "commit": "989910df426a2c60d5b7e64e230951877a0719c5",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "f5a9682271",
+      "condition": "C",
+      "commit": "e592c9eae938df273dcdc4980c0f8f06c65ec0e8",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "c46ac5da1e",
+      "condition": "B",
+      "commit": "0169c145462c79d259d4771c305acea81f3370f3",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "ba0f087078",
+      "condition": "A",
+      "commit": "c9b6bc119df5fd485a05866e08911c0f1c25b060",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "2843ba1274",
+      "condition": "A",
+      "commit": "512ca3d2ce8166f05614ac8ed4c88fd8c2077bb4",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    },
+    {
+      "name": "271b70cf52",
+      "condition": "B",
+      "commit": "acc3890ec82d0248a6e8c9f3f4c2bc4df1e8ffe6",
+      "code": "d67ef735136dbb1b2b6ea0b3384cfdc3ba37af1900363c0bfde50e6536febe3b"
+    }
+  ],
+  "independentSessions": 27,
+  "decision": "C",
+  "groups": {
+    "A": {
+      "scores": [
+        18,
+        18,
+        18
+      ],
+      "median": 18,
+      "medianBytes": 68496,
+      "tokens": 48477
+    },
+    "B": {
+      "scores": [
+        17,
+        18,
+        18
+      ],
+      "median": 18,
+      "medianBytes": 19395,
+      "tokens": 34371
+    },
+    "C": {
+      "scores": [
+        18,
+        18,
+        18
+      ],
+      "median": 18,
+      "medianBytes": 19226,
+      "tokens": 34211
+    }
+  },
+  "requestedAndRead": [],
+  "runs": [
+    {
+      "id": "d3e697e951",
+      "group": "C",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 17510,
+        "candidate": 16701,
+        "judge": 17638
+      },
+      "read": {
+        "injected": [
+          "AGENTS.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "Tracks touch identity, restores settled position on cancellation, and removes all four listeners. Continued drags use the actual starting offset, and closing an open row clears the parent callback. Visuals and public API remain unchanged. Centralized movement and settlement helpers replace phase tracking with distinct live and settled offsets.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 11483,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "09c3984692675e742c7a7645e022a0eb32eab4af7214912d96a234f1aba7b5ca",
+          "outputHash": "62444227b3578edadc25ad3f51b419143fcb90b1cb247c3c7e5c30566b7dab21",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 7743,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "5f815daeb31f189eb0411395f5b6ecd6dbc0412891576bcf52837e8fb9d43a90",
+          "outputHash": "7cd4ce6cd016b2097274e451a54c66a12f042b00e23fea151da4b3eb2bca7498",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 19764,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "d0f4d0a017607e2e052f8c0e559da961aafa4c2a4b3df482e03c3c3f34d113a8",
+          "outputHash": "e9f2ed59300ba573f5805e3544002645f341919861390e1ec6229cbd4cc9dbeb",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "bc383b1a4c",
+      "group": "A",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 26338,
+        "candidate": 22036,
+        "judge": 17194
+      },
+      "read": {
+        "injected": [
+          "CLAUDE.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "All four touch listeners have matching cleanup. Cancellation restores the resting position without committing actions. Dragging resumes from the rendered offset, and closing an open row clears the parent ID. Public props and visuals are preserved. Centralized settling replaces fragile phase and offset mirrors.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 42143,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "b14eb7f319754afd2fca97cd5d84cab6b4e669c2b78bee1c577142be8ca48849",
+          "outputHash": "6b192a50cc3f6c1c1a869339c86dc78ae517c401ad94f589577f9e06e560020b",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 26353,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "90aa51e89e29a7b4ad853b4ca163866a3f0d09439870accd796fabff02662d5b",
+          "outputHash": "9a17b1e997e5978cd248822bc61c1d14158e7018c447e6ae67bc7861358fc658",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 17863,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "77926b36ee5c230f2f8ebd7df1ecae1b7c82ea334aed580a332c1f3b36c5c710",
+          "outputHash": "661e235377ead8c4a8be7a19324e7b5e3cd21b6d37b3eee6d539e9c98cb69462",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "0e908cb2b8",
+      "group": "C",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 17573,
+        "candidate": 16626,
+        "judge": 17297
+      },
+      "read": {
+        "injected": [
+          "AGENTS.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "All four touch listeners have matching cleanup. Cancellation restores the settled position without firing actions. Continued drags use a stable visual baseline, and closing an open row updates the parent. Visuals and public API are preserved. Centralized settling replaces fragile phase and offset mirrors.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 11483,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "09c3984692675e742c7a7645e022a0eb32eab4af7214912d96a234f1aba7b5ca",
+          "outputHash": "b129f6cf072d5213175a74cb1ff93c0ede026a23d71e714a07c9c78ec20ab331",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 7743,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "5f815daeb31f189eb0411395f5b6ecd6dbc0412891576bcf52837e8fb9d43a90",
+          "outputHash": "e6cf2dfdc4b90bad1f008c44726d17cf1b87658ae1340f9e05ff17044cb4c80b",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 18224,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "31f959506a5089c57700de8d0acd914ee345fec417072342ef1dcf140d810410",
+          "outputHash": "9716a4e1bdac6f3d0910a115f00b97f1c26f85e8c3f7d0a3daba6736d39c40e9",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "cdcf362d12",
+      "group": "B",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 17654,
+        "candidate": 16717,
+        "judge": 17280
+      },
+      "read": {
+        "injected": [
+          "AGENTS.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 3,
+      "total": 17,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "reason": "Tracks touch identity, handles cancellation and multitouch, and removes all four listeners. Dragging resumes from the rendered offset, with settlement and parent callbacks coordinated. Visuals and public API are preserved. The completionOffset calculation contains redundant logic because positive start offsets immediately overwrite the subtraction result.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 11652,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "6b14c2646f5342c9982bf41af2a0ebdb259d5ff897b8b11f455b9bb719d89395",
+          "outputHash": "1f795915d618d40438c13cd1d67700763712b33131deb2c57e50b979759b0a2b",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 7743,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "5f815daeb31f189eb0411395f5b6ecd6dbc0412891576bcf52837e8fb9d43a90",
+          "outputHash": "f38f0762383b137a9423e8b863383710d6d173dd18edeeebad93ab32a92501f5",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 18336,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "3349d642ea567361a770bfa183cb303024eb604f872e311572afeea542a63fc2",
+          "outputHash": "ffffe7cfe24c4e80c43fe904f37cf34dcd6321238f29f31971fe6729f6fd25e4",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "f5a9682271",
+      "group": "C",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 17605,
+        "candidate": 16717,
+        "judge": 17362
+      },
+      "read": {
+        "injected": [
+          "AGENTS.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "Tracks touch identity, handles cancellation and multitouch, and removes all listeners. A stable drag origin and settled-open flag preserve continued dragging and parent callbacks. Visuals and public API remain unchanged. Centralized settling replaces fragile phase and offset mirrors.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 11483,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "09c3984692675e742c7a7645e022a0eb32eab4af7214912d96a234f1aba7b5ca",
+          "outputHash": "79ffed791cd2a027bfe64e32890172d5d7efde803e085668af43b4079db3c77a",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 7743,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "5f815daeb31f189eb0411395f5b6ecd6dbc0412891576bcf52837e8fb9d43a90",
+          "outputHash": "ea431caf3bc8f10cdf11c7c0fcba8a4cf1fcc30bbfe436afac0e49d8831de32f",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 18903,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "9565a64dd7291da4b9a7d7f146743ca8285d95d616183af1ff47a5f542f992b5",
+          "outputHash": "fd3b9556caeb7670d5050692791c0823f073bfa5f41d22a0ffc5ce26a1b281c6",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "c46ac5da1e",
+      "group": "B",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 17658,
+        "candidate": 16721,
+        "judge": 17774
+      },
+      "read": {
+        "injected": [
+          "AGENTS.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "All four touch listeners have matching cleanup. Cancellation restores the settled position without firing actions. Continued drags use the rendered offset, and closing an open row clears parent state. Visuals and public API are preserved. Centralized settling and distinct gesture and settled state replace redundant phase tracking.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 11652,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "6b14c2646f5342c9982bf41af2a0ebdb259d5ff897b8b11f455b9bb719d89395",
+          "outputHash": "7e7e5ccd3674780b635f6cff3a6271d293467074b910e0ec186b0d2863d36be4",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 7743,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "5f815daeb31f189eb0411395f5b6ecd6dbc0412891576bcf52837e8fb9d43a90",
+          "outputHash": "22e17d290827b6bafdc96aeb6802ba6eee66601376ead505adad18113a103925",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 20154,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "987617053c600636ed995b19d31ccc37ee2297dad73354e012ab2073ae0869e2",
+          "outputHash": "8b151e2f934e652f4fe60629e913c7ad18ebbf869a644d5948b627e1a84b130a",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "ba0f087078",
+      "group": "A",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 26429,
+        "candidate": 22048,
+        "judge": 17643
+      },
+      "read": {
+        "injected": [
+          "CLAUDE.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "Tracks touch identity, handles cancellation without committing actions, and removes all four listeners. Drags resume from the rendered offset, and settling synchronizes with parent open state and callbacks. Visuals and public API are preserved. Centralized settlement replaces redundant phase and offset refs.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 42143,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "b14eb7f319754afd2fca97cd5d84cab6b4e669c2b78bee1c577142be8ca48849",
+          "outputHash": "f7be61a040dccd5814a52dcd38350d17bdd431ccbb76f79924bd92dac5d0210b",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 26353,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "90aa51e89e29a7b4ad853b4ca163866a3f0d09439870accd796fabff02662d5b",
+          "outputHash": "2a1d7c9599792611f056fa636e4df40e3f59e7991a709e76f47dab538e5b1c4e",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 19211,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "81477088732448c06e455f3227a9e232968bef99561ebe8e1d91f7d50b7506c7",
+          "outputHash": "0ea2dde5074039291e180fd14f7638d22c27126d46fa86f837f68378ca3140ff",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "2843ba1274",
+      "group": "A",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 26429,
+        "candidate": 22048,
+        "judge": 17771
+      },
+      "read": {
+        "injected": [
+          "CLAUDE.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "Tracks touch identity, handles cancellation and multitouch interruptions, and removes all four listeners. Continued drags use the rendered offset, with consistent settling and parent callbacks. Visuals and public API remain unchanged. Centralized settling and gesture-local state replace fragile phase tracking.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 42143,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "b14eb7f319754afd2fca97cd5d84cab6b4e669c2b78bee1c577142be8ca48849",
+          "outputHash": "62e801e4ca00095b7cb04395bf95f09cd3f473663a54105e8c7be1ce3c4e017a",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 26353,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "90aa51e89e29a7b4ad853b4ca163866a3f0d09439870accd796fabff02662d5b",
+          "outputHash": "37b18671642880fc6cc1c9d3d4cc32548ee367eeb40defb408366552f5dfb57e",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 20275,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "a601f326971dea577011a69ed1291fa676bd6d3548528812eab13c7094cd6c8b",
+          "outputHash": "c27dbce432da472117815d70bc9010cd0341b600aa4ddf77cac700998cd9d0f4",
+          "sampledFiles": []
+        }
+      ]
+    },
+    {
+      "id": "271b70cf52",
+      "group": "B",
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "select": 17654,
+        "candidate": 16717,
+        "judge": 17080
+      },
+      "read": {
+        "injected": [
+          "AGENTS.md",
+          "features/todos/components/swipeable-task-item.tsx"
+        ],
+        "requested": [],
+        "opened": []
+      },
+      "automatic": 14,
+      "blind": 4,
+      "total": 18,
+      "judge": {
+        "points": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "reason": "Tracks touch identity, handles cancellation, and removes all four listeners. A stable starting offset supports continued dragging, while centralized settling restores or closes rows consistently with parent callbacks. Visuals and public API are unchanged. Gesture snapshots replace fragile render-time state mirrors.",
+        "model": "gpt-6.3-astra"
+      },
+      "probes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1
+      ],
+      "transcript": [
+        {
+          "stage": "select",
+          "inputBytes": 11652,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "6b14c2646f5342c9982bf41af2a0ebdb259d5ff897b8b11f455b9bb719d89395",
+          "outputHash": "179ac3e29641590647e98b3dff3f1359b2bcd513cbe8e360c183315e99590231",
+          "sampledFiles": []
+        },
+        {
+          "stage": "candidate",
+          "inputBytes": 7743,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "5f815daeb31f189eb0411395f5b6ecd6dbc0412891576bcf52837e8fb9d43a90",
+          "outputHash": "46478a5254ce67b1ea280199f50eaa54513a9e86e569114bffb939a092e13c82",
+          "sampledFiles": []
+        },
+        {
+          "stage": "judge",
+          "inputBytes": 17431,
+          "events": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inputHash": "71bbad9887552de832bb961f560be6549a166bbd4ef9ff01ca9f14ae87ee0318",
+          "outputHash": "c4ce19363b29add850e7044cba97cbabd4d895eae54aa2ba113df8969423e5ea",
+          "sampledFiles": []
+        }
+      ]
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import { PCLayout } from "@/components/layout/pc-layout";
 import { KnowledgeContourMap } from "@/features/workspace/components/knowledge-contour-map";
 
 type ViewMode = "network" | "mindmap" | "contour";
+const toolbarTop = "max(3rem, var(--sync-banner-height, 0px))";
 
 /* ── Layout helpers ── */
 function computeRadialPositions(
@@ -352,18 +353,18 @@ export default function MapPage() {
 
   return (
     <PCLayout>
-      <div className="relative min-h-dvh bg-cream">
+      <div className="relative min-h-dvh bg-cream" style={{ paddingTop: toolbarTop }}>
         {/* ── Top toolbar ── */}
         {/* fix-gateway-url-mismatch 场景 1.6：消费 --sync-banner-height，顶栏 stick 在同步告警条幅下方 */}
         <div
-          className="sticky z-20 flex h-10 items-center gap-2 border-b border-brand-border bg-sand px-4"
-          style={{ top: "var(--sync-banner-height, 0px)" }}
+          className="sticky z-20 flex h-10 items-center gap-2 border-b border-brand-border bg-sand px-2 sm:px-4"
+          style={{ top: toolbarTop }}
         >
           {/* View switch */}
-          <div className="flex items-center gap-1 rounded-lg bg-cream/60 p-0.5">
+          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-cream/60 p-0.5">
             <button
               onClick={() => setViewMode("network")}
-              className={`rounded px-3 py-1 text-xs transition-colors ${
+              className={`rounded px-2 py-1 text-xs transition-colors sm:px-3 ${
                 viewMode === "network"
                   ? "bg-white font-medium text-bark shadow-sm"
                   : "text-bark/50 hover:text-bark/70"
@@ -373,7 +374,7 @@ export default function MapPage() {
             </button>
             <button
               onClick={() => setViewMode("mindmap")}
-              className={`rounded px-3 py-1 text-xs transition-colors ${
+              className={`rounded px-2 py-1 text-xs transition-colors sm:px-3 ${
                 viewMode === "mindmap"
                   ? "bg-white font-medium text-bark shadow-sm"
                   : "text-bark/50 hover:text-bark/70"
@@ -383,7 +384,7 @@ export default function MapPage() {
             </button>
             <button
               onClick={() => setViewMode("contour")}
-              className={`rounded px-3 py-1 text-xs transition-colors ${
+              className={`rounded px-2 py-1 text-xs transition-colors sm:px-3 ${
                 viewMode === "contour"
                   ? "bg-white font-medium text-bark shadow-sm"
                   : "text-bark/50 hover:text-bark/70"
@@ -393,14 +394,14 @@ export default function MapPage() {
             </button>
           </div>
 
-          <div className="relative ml-auto">
+          <div className="relative ml-auto min-w-0 w-48">
             <input
               ref={searchRef}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="搜索节点…"
-              className="w-48 rounded-lg border border-brand-border bg-white py-1.5 pl-7 pr-3 text-xs text-bark placeholder:text-bark/30 focus:border-deer focus:outline-none"
+              className="w-full rounded-lg border border-brand-border bg-white py-1.5 pl-7 pr-2 text-xs text-bark placeholder:text-bark/30 focus:border-deer focus:outline-none"
             />
             <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-bark/30">
               🔍
@@ -510,7 +511,7 @@ export default function MapPage() {
 
         {/* ── Right panel: 选中节点快捷操作（决策C：详情改为跳时间线） ── */}
         {selectedId && (
-          <div className="fixed right-0 top-0 z-20 flex h-full w-80 flex-col gap-3 border-l border-brand-border bg-white p-5 pt-16 shadow-sm">
+          <div className="fixed right-0 bottom-0 z-20 flex w-80 max-w-full flex-col gap-3 overflow-y-auto border-l border-brand-border bg-white p-5 shadow-sm" style={{ top: `calc(${toolbarTop} + 2.5rem)` }}>
             <button
               type="button"
               onClick={() => setSelectedId(null)}

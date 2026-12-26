@@ -24,20 +24,30 @@ import { RecordingImmersive } from "./recording-immersive";
 import type { CommandContext } from "@/features/commands/lib/registry";
 import { fabNotify, onFabNotify, type FabNotification } from "@/shared/lib/fab-notify";
 import { startAiPipeline, renewAiPipeline, endAiPipeline } from "@/shared/lib/ai-processing";
-import { saveAudio, mergeChunks, checkCacheSize, markCompleted, getAudioByRecordId, type PendingAudio } from "@/features/recording/lib/audio-cache";
-import { createRecord } from "@/shared/lib/api/records";
+import { markCompleted, getAudioByRecordId } from "@/features/recording/lib/audio-cache";
 import { AudioSession } from "@/shared/lib/audio-session";
 import { saveFabCapture, decideFinishDispatch, shouldAcceptAsrDone } from "@/features/recording/lib/fab-capture";
 import { createAsrTimeoutMachine, type AsrTimeoutMachine } from "@/features/recording/lib/asr-timeout";
+import { createAsrSentences } from "@/features/recording/lib/asr-sentences";
 import { getOrCreateGuestBatchId } from "@/shared/lib/guest-session";
 import { getCurrentUser } from "@/shared/lib/auth";
-import type { CaptureSource } from "@/shared/lib/capture-store";
+import { canProcessCaptureInCloud, readCaptureCloudChoice } from "@/shared/lib/capture-cloud-choice";
+import type { CaptureRecord, CaptureSource } from "@/shared/lib/capture-store";
 import { captureStore } from "@/shared/lib/capture-store";
 
 function formatDuration(s: number) {
   const m = Math.floor(s / 60);
   const sec = s % 60;
   return `${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
+}
+
+function getRecordingScope() {
+  const userId = getCurrentUser()?.id ?? null;
+  return {
+    userId,
+    guestBatchId: userId ? null : getOrCreateGuestBatchId(),
+    cloudGrant: readCaptureCloudChoice(userId)?.grant ?? null,
+  };
 }
 
 const WITTY_PROCESSING = [
@@ -74,10 +84,17 @@ export function FAB({
   visible = true,
 }: FABProps) {
   const [showTextSheet, setShowTextSheet] = useState(false);
+  const [recordingConsentCapture, setRecordingConsentCapture] = useState<CaptureRecord | null>(null);
   const [displayDuration, setDisplayDuration] = useState(0);
   const [waveHeights, setWaveHeights] = useState<number[]>(Array(32).fill(8));
   const [confirmedText, setConfirmedText] = useState("");
   const [partialText, setPartialText] = useState("");
+  const [asrSentences] = useState(createAsrSentences);
+  const clearAsrPreview = useCallback(() => {
+    asrSentences.clear();
+    setConfirmedText("");
+    setPartialText("");
+  }, [asrSentences]);
   const [lockedPaused, setLockedPaused] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [wittyText, setWittyText] = useState("");
@@ -103,14 +120,19 @@ export function FAB({
   const streamingRef = useRef(false);
   const preCaptureAbortRef = useRef(false);
   const preCaptureDelayRef = useRef<NodeJS.Timeout | null>(null);
+  const pointerIdRef = useRef<number | null>(null);
+  const pendingMicFallbackRef = useRef(false);
   const activeNotebookRef = useRef(activeNotebook);
   activeNotebookRef.current = activeNotebook;
   const sourceContextRef = useRef(sourceContext);
   sourceContextRef.current = sourceContext;
   const gwClientRef = useRef<ReturnType<typeof getGatewayClient> | null>(null);
   const audioActivatedRef = useRef(false);
-  // C3：PCM 门闩。stopRecording() 期间 worklet 尾帧若回调，直接丢弃。
+  // 取消时立即关门，正常结束时在 recorder 排空后关门。
   const recordingClosedRef = useRef(false);
+  const drainingRef = useRef<Promise<number> | null>(null);
+  const recordingScopeRef = useRef<ReturnType<typeof getRecordingScope> | null>(null);
+  const preCaptureErrorRef = useRef(false);
   // M3：当前录音会话 id。用于过滤 asr.done 的跨录音错关联。
   const activeSessionIdRef = useRef<string | null>(null);
   // M4：最近一次 capture 的 localId（供 asr.done 标记同步）。
@@ -180,8 +202,7 @@ export function FAB({
         awaitingCommandModeRef.current = false;
         setProcessing(false);
         setWittyText("");
-        setConfirmedText("");
-        setPartialText("");
+        clearAsrPreview();
         resetRef.current();
       },
     });
@@ -189,7 +210,7 @@ export function FAB({
       asrTimeoutRef.current?.reset();
       asrTimeoutRef.current = null;
     };
-  }, []);
+  }, [clearAsrPreview]);
 
   // 监听全局 fabNotify 事件，显示胶囊通知
   useEffect(() => {
@@ -203,31 +224,10 @@ export function FAB({
     });
   }, []);
 
-  // App 启动时检查 pending 缓存，补创建占位 record
+  // 已有服务端 record 的旧缓存仍可从日记重试；无归属的缓存留在本机。
   useEffect(() => {
-    import("@/features/recording/lib/audio-cache").then(async ({ getAllPending, updateRecordId, checkCacheSize }) => {
+    import("@/features/recording/lib/audio-cache").then(async ({ checkCacheSize }) => {
       try {
-        const pending = await getAllPending();
-        for (const item of pending) {
-          if (item.recordId) continue; // 已有占位 record
-          try {
-            const result = await createRecord({
-              status: "pending_retry",
-              source: "voice",
-              duration_seconds: item.duration,
-              notebook: item.notebook ?? undefined,
-            });
-            if (result?.id) {
-              await updateRecordId(item.id, result.id);
-            }
-          } catch {
-            // 网络仍不可用，下次再试
-          }
-        }
-        if (pending.length > 0) {
-          emit("recording:uploaded"); // 刷新时间线
-        }
-        // 缓存大小提醒
         const overSize = await checkCacheSize();
         if (overSize) {
           fabNotify.info("本地录音缓存较多，可在日记菜单中清理");
@@ -243,15 +243,18 @@ export function FAB({
     const unsub = client.onMessage((msg: GatewayResponse) => {
       switch (msg.type) {
         case "asr.partial":
+          if (!streamingRef.current && !awaitingCommandModeRef.current) break;
           // §7.3: 切到尾包超时窗口
           asrTimeoutRef.current?.notifyPartial();
           setPartialText(msg.payload.text);
           break;
         case "asr.sentence":
-          setConfirmedText((prev) => prev + msg.payload.text);
+          if (!streamingRef.current && !awaitingCommandModeRef.current) break;
+          setConfirmedText(asrSentences.append(msg.payload));
           setPartialText("");
           break;
         case "asr.done": {
+          if (recordingScopeRef.current && !recordingScopeRef.current.cloudGrant) break;
           // M3：跨录音错关联防护（逻辑抽到 shouldAcceptAsrDone 便于单测）
           const payloadSessionId = (msg.payload as { sessionId?: string }).sessionId;
           if (!shouldAcceptAsrDone(payloadSessionId, activeSessionIdRef.current)) {
@@ -289,6 +292,7 @@ export function FAB({
           if (commandReleaseRef.current) {
             commandReleaseRef.current = false;
             awaitingCommandModeRef.current = false;
+            clearAsrPreview();
             resetRef.current();
             window.dispatchEvent(new CustomEvent("v2note:forceCommand", {
               detail: { transcript: (msg.payload.transcript || "").trim() },
@@ -305,6 +309,7 @@ export function FAB({
           break;
         }
         case "asr.error": {
+          if (!recordingScopeRef.current?.cloudGrant) break;
           // §7.3: 询问超时机状态——迟到的 error 不再弹 UI
           const lateErrRes = asrTimeoutRef.current?.notifyError();
           if (lateErrRes?.isLate === true) {
@@ -314,8 +319,7 @@ export function FAB({
           fabNotify.error(`识别错误: ${msg.payload.message}`);
           stopTimers();
           setDisplayDuration(0);
-          setConfirmedText("");
-          setPartialText("");
+          clearAsrPreview();
           pausedRef.current = false;
           setLockedPaused(false);
           commandReleaseRef.current = false;
@@ -325,11 +329,12 @@ export function FAB({
           resetRef.current();
           if (pipelineIdRef.current) { endAiPipeline(pipelineIdRef.current); pipelineIdRef.current = null; }
           // 触发失败处理（保留本地缓存供重试）
-          handleRecordingFailure(msg.payload.message);
+          void handleRecordingFailure();
           break;
         }
         case "process.result":
           emit("recording:processed");
+          if (msg.payload.client_id) break;
           // 标记本地缓存为已完成（不自动删除，由用户决定）
           if (cacheIdRef.current) {
             markCompleted(cacheIdRef.current).catch(() => {});
@@ -368,16 +373,50 @@ export function FAB({
     });
 
     return () => unsub();
-  }, [onCommandDetected, onOpenCommandChat, stopTimers]);
+  }, [asrSentences, clearAsrPreview, onCommandDetected, onOpenCommandChat, stopTimers]);
 
   const asrModeRef = useRef<"realtime" | "upload">("realtime");
 
+  const showMicrophoneError = useCallback(() => {
+    stopTimers();
+    deactivateAudioSession();
+    clearAsrPreview();
+    if (pointerIdRef.current !== null) {
+      // 输入面板在长按动作结束后打开，避免抬手生成的 click 被遮罩接收。
+      pendingMicFallbackRef.current = true;
+      return;
+    }
+    fabNotify.error("无法使用麦克风。可在系统设置中检查权限，或改用文字");
+    resetRef.current();
+    setShowTextSheet(true);
+  }, [clearAsrPreview, deactivateAudioSession, stopTimers]);
+
+  const completeMicrophonePress = (pointerId: number) => {
+    if (pointerIdRef.current !== pointerId) return false;
+    pointerIdRef.current = null;
+    if (!pendingMicFallbackRef.current) return false;
+    pendingMicFallbackRef.current = false;
+    showMicrophoneError();
+    return true;
+  };
+
+  const sendRecordingChunk = useCallback((chunk: ArrayBuffer) => {
+    const scope = recordingScopeRef.current;
+    if (scope?.userId && canProcessCaptureInCloud(scope.userId, scope.cloudGrant)) {
+      try { gwClientRef.current?.sendCaptureNow(chunk, scope.userId); } catch { /* 本机继续录制 */ }
+    }
+  }, []);
+
   const startPreCapture = useCallback(async () => {
+    if (drainingRef.current) await drainingRef.current.catch(() => {});
+    if (pointerIdRef.current === null) return;
     preBufferRef.current = [];
     fullBufferRef.current = [];
-    cacheIdRef.current = crypto.randomUUID();
+    const captureId = crypto.randomUUID();
+    cacheIdRef.current = captureId;
     streamingRef.current = false;
     preCaptureAbortRef.current = false;
+    preCaptureErrorRef.current = false;
     gwClientRef.current = null;
     // C3：新一次录音开始 → 重新开门
     recordingClosedRef.current = false;
@@ -385,10 +424,11 @@ export function FAB({
     try {
       // pre-capture 阶段即请求音频焦点，打断系统音频（fix-recording-audio-focus）
       await activateAudioSession();
+      if (cacheIdRef.current !== captureId || preCaptureAbortRef.current || recordingClosedRef.current) return;
 
       await recorder.startRecording({
         onPCMData: (chunk) => {
-          // C3：录音已关闭 → 丢弃尾帧（可能是 stopRecording() 期间 worklet 的回调）
+          // C3：录音已取消或排空 → 丢弃剩余回调
           if (recordingClosedRef.current) return;
           if (pausedRef.current) return;
 
@@ -398,7 +438,7 @@ export function FAB({
           if (!streamingRef.current) {
             preBufferRef.current.push(chunk.slice(0));
           } else {
-            gwClientRef.current?.sendBinary(chunk);
+            sendRecordingChunk(chunk);
             const view = new Int16Array(chunk);
             let sum = 0;
             for (let i = 0; i < view.length; i++) {
@@ -409,14 +449,14 @@ export function FAB({
             volumeRef.current = Math.min(1, rms * 5);
           }
         },
-        onError: (err) => {
-          fabNotify.error(`录音错误: ${err.message}`);
+        onError: () => {
+          preCaptureErrorRef.current = true;
           deactivateAudioSession();
-          resetRef.current();
+          if (longPressTriggeredRef.current && !preCaptureAbortRef.current) showMicrophoneError();
         },
       });
 
-      if (preCaptureAbortRef.current) {
+      if (cacheIdRef.current === captureId && preCaptureAbortRef.current) {
         recorder.cancelRecording();
         preBufferRef.current = [];
       }
@@ -424,7 +464,7 @@ export function FAB({
       // Mic permission denied — 释放已获取的音频焦点（fix-recording-audio-focus）
       deactivateAudioSession();
     }
-  }, [recorder]);
+  }, [recorder, sendRecordingChunk, showMicrophoneError, activateAudioSession, deactivateAudioSession]);
 
   const stopPreCapture = useCallback(() => {
     if (preCaptureDelayRef.current) {
@@ -443,30 +483,40 @@ export function FAB({
   }, [recorder]);
 
   const startRecording = useCallback(async () => {
+    if (drainingRef.current) await drainingRef.current.catch(() => {});
+    clearAsrPreview();
+    const scope = recordingScopeRef.current ?? getRecordingScope();
+    recordingScopeRef.current = scope;
+    if (preCaptureErrorRef.current) {
+      showMicrophoneError();
+      return;
+    }
     try {
+      recordingClosedRef.current = false;
+      if (!cacheIdRef.current) cacheIdRef.current = crypto.randomUUID();
+      const captureId = cacheIdRef.current;
       // 激活音频会话，打断系统音频（500ms 超时）
       await activateAudioSession();
+      if (cacheIdRef.current !== captureId || recordingClosedRef.current || drainingRef.current) return;
 
       pausedRef.current = false;
       setLockedPaused(false);
       commandReleaseRef.current = false;
-      // C3：新一次录音 → 开门（覆盖 pre-capture 未触发的场景）
-      recordingClosedRef.current = false;
-
       // M3：生成新的 sessionId 用于后续 asr.done 过滤
       //     复用 cacheIdRef 当前 uuid（若 pre-capture 已生成）；否则新建一个
-      if (!cacheIdRef.current) cacheIdRef.current = crypto.randomUUID();
-      activeSessionIdRef.current = cacheIdRef.current;
+      activeSessionIdRef.current = captureId;
 
       const settings = await getSettings();
+      if (preCaptureErrorRef.current || cacheIdRef.current !== captureId || recordingClosedRef.current || drainingRef.current) return;
       const asrMode = settings.asrMode ?? "realtime";
       asrModeRef.current = asrMode;
 
       // fix-cold-resume-silent-loss §2.2: 不再 await waitForReady，录音立即启动
       // WS 连接只用于实时 partial text 预览（非必需）。即使 WS 未就绪，录音数据通过
       // fullBufferRef 本地累积，释放时由 saveFabCapture 直接落地到 captureStore。
-      const client = getGatewayClient();
-      if (!client.connected) {
+      const cloudAllowed = scope.userId && canProcessCaptureInCloud(scope.userId, scope.cloudGrant);
+      const client = cloudAllowed ? getGatewayClient() : null;
+      if (client && !client.connected) {
         // 异步触发连接，不 await；失败也不报错（只是没有 partial text）
         try { client.connect(); } catch { /* best effort */ }
       }
@@ -474,8 +524,8 @@ export function FAB({
 
       // 若 WS 已 OPEN，发 asr.start 走实时预览；否则跳过（录音仍继续）
       try {
-        if (client.connected) {
-          client.send({
+        if (client && scope.userId && canProcessCaptureInCloud(scope.userId, scope.cloudGrant)) {
+          streamingRef.current = client.sendCaptureNow({
             type: "asr.start",
             // M3：附带 sessionId（gateway 若不回显也无害，但若回显则用于防错关联）
             payload: {
@@ -487,11 +537,10 @@ export function FAB({
               // （= 本地 capture 的 localId = HTTP 推送的 client_id）
               clientId: cacheIdRef.current ?? undefined,
             } as never,
-          });
-          for (const chunk of preBufferRef.current) {
-            client.sendBinary(chunk);
+          }, scope.userId);
+          if (streamingRef.current) {
+            for (const chunk of preBufferRef.current) sendRecordingChunk(chunk);
           }
-          streamingRef.current = true;
         }
       } catch {
         // WS 相关错误全部吞掉，不阻塞录音
@@ -507,9 +556,7 @@ export function FAB({
             fullBufferRef.current.push(chunk.slice(0));
             // fix-cold-resume-silent-loss §2.2: 仅在 streamingRef 真正建立时才发送
             // WS 未连接时录音继续在本地累积，松手后由 saveFabCapture 直接落地
-            if (streamingRef.current && client.connected) {
-              try { client.sendBinary(chunk); } catch { /* WS 掉线，忽略 */ }
-            }
+            if (streamingRef.current) sendRecordingChunk(chunk);
             const view = new Int16Array(chunk);
             let sum = 0;
             for (let i = 0; i < view.length; i++) {
@@ -519,131 +566,102 @@ export function FAB({
             const rms = Math.sqrt(sum / view.length);
             volumeRef.current = Math.min(1, rms * 5);
           },
-          onError: (err) => {
-            fabNotify.error(`录音错误: ${err.message}`);
-            deactivateAudioSession();
-            resetRef.current();
-          },
+          onError: showMicrophoneError,
         });
       }
 
-      setConfirmedText("");
-      setPartialText("");
+      if (!recorder.isActive.current || cacheIdRef.current !== captureId || recordingClosedRef.current || drainingRef.current) return;
       startTimers();
-    } catch (err: any) {
-      // Phase 7 §5.3：捕获路径不再把网络错误作为阻塞提示。
-      // 网络相关错误（fetch/network）→ 静默，交由 SyncStatusBanner 汇总；
-      // 只有真实的"无法启动录音"（麦克风权限 / 设备错误）才向用户提示。
-      const msg = err.message ?? "";
-      const isNetworkErr = msg.includes("fetch") || msg.includes("network");
-      if (!isNetworkErr) {
-        fabNotify.error(`无法开始录音: ${msg}`);
-      }
+    } catch {
       stopTimers();
       stopPreCapture();
-      deactivateAudioSession();
-      resetRef.current();
+      showMicrophoneError();
     }
-  }, [recorder, startTimers, stopTimers, stopPreCapture, activateAudioSession, deactivateAudioSession]);
+  }, [recorder, startTimers, stopTimers, stopPreCapture, activateAudioSession, sendRecordingChunk, showMicrophoneError, clearAsrPreview]);
 
-  // 录音失败时的处理：保存本地缓存 + 创建占位 record
-  const handleRecordingFailure = useCallback(async (reason: string) => {
-    // 恢复系统音频
+  // 服务端转写失败时保留本机录音，沿用原录入所用的账号及授权。
+  const handleRecordingFailure = useCallback(async () => {
     deactivateAudioSession();
-
+    streamingRef.current = false;
     const chunks = fullBufferRef.current;
     const id = cacheIdRef.current;
-    if (!id || chunks.length === 0) return;
-
-    // 录音 < 1 秒不缓存
-    const totalBytes = chunks.reduce((sum, c) => sum + c.byteLength, 0);
-    const durationSec = totalBytes / (16000 * 2); // 16kHz 16-bit mono
-    if (durationSec < 1) return;
-
+    const scope = recordingScopeRef.current;
+    if (!id || !scope || chunks.length === 0) return;
     try {
-      const pcmData = mergeChunks(chunks);
-      const entry: PendingAudio = {
-        id,
-        pcmData,
-        duration: Math.round(durationSec),
-        sourceContext: sourceContextRef.current as PendingAudio["sourceContext"],
-        forceCommand: false,
+      if (await captureStore.get(id)) return;
+      const result = await saveFabCapture({
+        chunks,
+        asCommand: false,
         notebook: activeNotebookRef.current ?? null,
-        createdAt: new Date().toISOString(),
-        status: "pending",
-        lastError: reason,
-      };
-      await saveAudio(entry);
-
-      // 尝试创建占位 record
-      try {
-        const result = await createRecord({
-          status: "pending_retry",
-          source: "voice",
-          duration_seconds: Math.round(durationSec),
-          notebook: activeNotebookRef.current ?? undefined,
-        });
-        if (result?.id) {
-          const { updateRecordId } = await import("@/features/recording/lib/audio-cache");
-          await updateRecordId(id, result.id);
-        }
-      } catch {
-        // 网络完全断开，占位 record 也创建不了，下次启动时补
-      }
-
-      emit("recording:uploaded");
-      fabNotify.info("录音已保存，网络恢复后可重试");
-
-      // 检查缓存大小
-      const overSize = await checkCacheSize();
-      if (overSize) {
-        fabNotify.info("本地录音缓存较多，可在日记菜单中清理");
+        userId: scope.userId,
+        guestBatchId: scope.guestBatchId,
+        localId: id,
+        recordingCloudGrant: scope.cloudGrant,
+        sourceContext: "fab",
+      });
+      if (result.saved && (getCurrentUser()?.id ?? null) === scope.userId) {
+        fabNotify.info("录音已保存在本机，可在日记查看");
       }
     } catch (err) {
-      console.error("[fab] Failed to save audio cache:", err);
+      console.error("[fab] Failed to recover local recording:", err);
+      if ((getCurrentUser()?.id ?? null) === scope.userId) fabNotify.error("录音未能保存到本机，请检查存储空间");
     }
   }, [deactivateAudioSession]);
 
   const finishRecording = useCallback(
     async (asCommand: boolean) => {
+      if (drainingRef.current) return;
       stopTimers();
-      pausedRef.current = false;
       setLockedPaused(false);
       preBufferRef.current = [];
+      const scope = recordingScopeRef.current;
 
-      // C3：先关闭门闩，再 await stopRecording——之后 worklet 的任何尾帧都会被丢弃
-      recordingClosedRef.current = true;
-
-      // 先停止录音（PCM 采集结束，fullBufferRef 已累积完整数据）
+      // 正常结束等 PCM 尾帧入缓冲；取消路径仍立即关门。
       try {
-        await recorder.stopRecording();
+        drainingRef.current = Promise.resolve(recorder.stopRecording());
+        await drainingRef.current;
       } catch (err: any) {
         console.error("[fab] stopRecording error:", err);
+      } finally {
+        drainingRef.current = null;
       }
+      if (recordingClosedRef.current) return;
+      recordingClosedRef.current = true;
+      pausedRef.current = false;
 
+      const wasStreaming = streamingRef.current;
+      const client = gwClientRef.current;
       streamingRef.current = false;
       gwClientRef.current = null;
+      clearAsrPreview();
       deactivateAudioSession();
 
       // M4：不提前清空 fullBufferRef——若 saveFabCapture 抛错，handleRecordingFailure 仍能
       // 拿到 chunks 兜底到旧 audio-cache。成功/失败后在结尾统一清空。
       const chunks = fullBufferRef.current;
       const sessionIdAtFinish = activeSessionIdRef.current;
+      const captureId = cacheIdRef.current;
 
       // C1：指令录音 → 同步通知 gateway 执行三层指令路由（决策抽到 decideFinishDispatch）
-      const client = getGatewayClient();
-      const wsConnected = client.connected;
+      if (!scope) return;
+      const { userId, guestBatchId, cloudGrant } = scope;
+      const currentUserId = getCurrentUser()?.id ?? null;
+      const canProcessInCloud = currentUserId === userId && canProcessCaptureInCloud(userId, cloudGrant);
+      const wsConnected = !!(wasStreaming && canProcessInCloud && userId && client?.readyForUser(userId));
+      if (wasStreaming && !wsConnected && userId && client?.readyForUser(userId)) {
+        try { client.sendCaptureNow({ type: "asr.cancel", payload: {} }, userId); } catch { /* 本机录音继续保存 */ }
+      }
       const dispatch = decideFinishDispatch({
         asCommand,
         wsConnected,
         sessionId: sessionIdAtFinish,
       });
-      if (dispatch.type === "send_asr_stop_force_command") {
+      if (dispatch.type === "send_asr_stop_force_command" && userId && client) {
         try {
           // commandReleaseRef 打开，asr.done 监听器会把 transcript dispatch 到 forceCommand
           commandReleaseRef.current = true;
           awaitingCommandModeRef.current = true;
-          client.send({ type: "asr.stop", payload: dispatch.payload as never });
+          client.sendCaptureNow({ type: "asr.stop", payload: dispatch.payload }, userId);
           // §7.3: 启动两级超时监测（12s / partial 后 8s）
           asrTimeoutRef.current?.notifyStopSent();
         } catch {
@@ -655,27 +673,30 @@ export function FAB({
       // 不等 WS / token / ASR；saveFabCapture 内部触发 sync 调度器（有网时秒级同步）
       let savedOk = false;
       try {
-        const user = getCurrentUser();
-        const userId = user?.id ?? null;
         const sourceCtx: CaptureSource = asCommand ? "fab_command" : "fab";
-        // Phase 8（spec §4.3）：未登录录音携带 guestBatchId
-        const guestBatchId = userId === null ? getOrCreateGuestBatchId() : null;
         const result = await saveFabCapture({
           chunks,
           asCommand,
           notebook: activeNotebookRef.current ?? null,
           userId,
           guestBatchId,
+          recordingCloudGrant: cloudGrant,
           sourceContext: sourceCtx,
           // fix-recording-display-latency：localId 与 asr.start 的 clientId 一致
-          localId: cacheIdRef.current ?? undefined,
+          localId: captureId ?? undefined,
         });
         savedOk = result.saved !== null;
-        if (savedOk) {
+        if (savedOk && (getCurrentUser()?.id ?? null) === userId) {
           // 记录 localId 供 asr.done 标记 synced（C1 去重）
-          lastCaptureLocalIdRef.current = result.saved?.localId ?? null;
+          if (wsConnected) lastCaptureLocalIdRef.current = result.saved?.localId ?? null;
           // UI 文案：指令模式区分 WS 已连 / 未连两种语义
-          if (asCommand) {
+          if (!canProcessInCloud) {
+            fabNotify.info("录音已保存在本机，可在日记查看");
+            if (userId && !readCaptureCloudChoice(userId)) {
+              setRecordingConsentCapture(result.saved);
+              setShowTextSheet(true);
+            }
+          } else if (asCommand) {
             if (wsConnected) {
               fabNotify.info("指令已记录，处理中...");
             } else {
@@ -688,31 +709,31 @@ export function FAB({
           emit("recording:uploaded");
           // 重置 UI
           setDisplayDuration(0);
-          setConfirmedText("");
-          setPartialText("");
         }
         // 保存完成（成功或短录音丢弃）→ 清空 fullBuffer
-        fullBufferRef.current = [];
-        cacheIdRef.current = null;
-        activeSessionIdRef.current = null;
+        if (cacheIdRef.current === captureId) {
+          fullBufferRef.current = [];
+          cacheIdRef.current = null;
+          activeSessionIdRef.current = null;
+        }
       } catch (err: any) {
         console.error("[fab] saveFabCapture failed:", err);
-        // M4：提示用户本地存储问题，给兜底（含当前 chunks）
-        fabNotify.error("本地存储空间不足，录音保存失败，请清理存储后重试");
-        // 兜底到旧 audio-cache（handleRecordingFailure 自行读取 fullBufferRef）
-        handleRecordingFailure(err?.message ?? "save failed");
-        // 最终清空（handleRecordingFailure 已读取过 chunks）
-        fullBufferRef.current = [];
-        cacheIdRef.current = null;
-        activeSessionIdRef.current = null;
+        if (cacheIdRef.current === captureId) {
+          await handleRecordingFailure();
+          if (cacheIdRef.current === captureId) {
+            fullBufferRef.current = [];
+            cacheIdRef.current = null;
+            activeSessionIdRef.current = null;
+          }
+        }
         return;
       }
 
       // fix-recording-display-latency 场景 1.1：普通录音 + WS 在线 → 发 asr.stop，
       // gateway 用实时转写直接建单；指令模式走上面的 forceCommand 分支，不在此处理
-      if (dispatch.type === "send_asr_stop") {
+      if (dispatch.type === "send_asr_stop" && !streamingRef.current && userId && client && canProcessCaptureInCloud(userId, cloudGrant)) {
         try {
-          client.send({ type: "asr.stop", payload: {} });
+          client.sendCaptureNow({ type: "asr.stop", payload: {} }, userId);
         } catch {
           // 忽略（WS 掉线时 HTTP 推送兜底，client_id 幂等保证不重复）
         }
@@ -722,7 +743,7 @@ export function FAB({
         // 录音太短（<1s）→ 静默不提示
       }
     },
-    [recorder, stopTimers, handleRecordingFailure, deactivateAudioSession],
+    [recorder, stopTimers, handleRecordingFailure, deactivateAudioSession, clearAsrPreview],
   );
 
   const cancelRecording = useCallback(async () => {
@@ -733,6 +754,8 @@ export function FAB({
     awaitingCommandModeRef.current = false;
     // §7.3: 取消录音 → 清掉等待中的 asr 超时
     asrTimeoutRef.current?.reset();
+    const client = streamingRef.current ? gwClientRef.current : null;
+    const userId = recordingScopeRef.current?.userId;
     streamingRef.current = false;
     // C3：取消录音 → 关闭门闩，丢弃后续尾帧
     recordingClosedRef.current = true;
@@ -747,20 +770,15 @@ export function FAB({
     // 恢复系统音频
     deactivateAudioSession();
 
-    try {
-      const client = getGatewayClient();
-      client.send({ type: "asr.cancel", payload: {} });
-    } catch {
-      // ignore
+    if (client && userId) {
+      try { client.sendCaptureNow({ type: "asr.cancel", payload: {} }, userId); } catch { /* 连接已关闭 */ }
     }
 
     setDisplayDuration(0);
-    setConfirmedText("");
-    setPartialText("");
-  }, [stopTimers, recorder, deactivateAudioSession]);
+    clearAsrPreview();
+  }, [stopTimers, recorder, deactivateAudioSession, clearAsrPreview]);
 
   const fabRef = useRef<HTMLButtonElement>(null);
-  const pointerIdRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
 
   const gestures = useFabGestures({
@@ -802,7 +820,7 @@ export function FAB({
   }, []);
 
   useEffect(() => {
-    if (phase === "idle" && !streamingRef.current && recorder.isActive.current) {
+    if (phase === "idle" && !drainingRef.current && !streamingRef.current && recorder.isActive.current) {
       stopPreCapture();
     }
   }, [phase, recorder.isActive, stopPreCapture]);
@@ -816,6 +834,7 @@ export function FAB({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       if (waveRef.current) clearInterval(waveRef.current);
+      recordingClosedRef.current = true;
       deactivateAudioSession();
     };
   }, []);
@@ -1100,6 +1119,9 @@ export function FAB({
               {...handlers}
               onPointerDown={(e) => {
                 longPressTriggeredRef.current = false;
+                pendingMicFallbackRef.current = false;
+                recordingScopeRef.current = getRecordingScope();
+                preCaptureErrorRef.current = false;
                 pointerIdRef.current = e.pointerId;
                 // 延迟启动 pre-capture，短按(tap)时会在 onTap 中清除，避免无谓的 AudioContext 创建
                 if (preCaptureDelayRef.current) clearTimeout(preCaptureDelayRef.current);
@@ -1108,6 +1130,12 @@ export function FAB({
                   startPreCapture();
                 }, 120);
                 handlers.onPointerDown(e);
+              }}
+              onPointerUp={(e) => {
+                if (!completeMicrophonePress(e.pointerId)) handlers.onPointerUp(e);
+              }}
+              onPointerCancel={(e) => {
+                if (!completeMicrophonePress(e.pointerId)) handlers.onPointerCancel(e);
               }}
               onClick={() => {
                 if (!longPressTriggeredRef.current) {
@@ -1143,7 +1171,11 @@ export function FAB({
 
       <TextBottomSheet
         open={showTextSheet}
-        onClose={() => setShowTextSheet(false)}
+        onClose={() => {
+          setShowTextSheet(false);
+          setRecordingConsentCapture(null);
+        }}
+        recordingConsentCapture={recordingConsentCapture}
         onStartReview={onStartReview}
         onCommandMode={(text) => {
           setShowTextSheet(false);
@@ -1158,6 +1190,8 @@ export function FAB({
         sourceContext={sourceContext}
         onRecordPress={() => {
           longPressTriggeredRef.current = true;
+          recordingScopeRef.current = getRecordingScope();
+          preCaptureErrorRef.current = false;
           gestures.forcePhase("locked");
           startRecording();
         }}

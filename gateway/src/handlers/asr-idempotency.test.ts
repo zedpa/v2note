@@ -11,6 +11,9 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+const tx = vi.hoisted(() => ({ query: vi.fn().mockResolvedValue({ rowCount: 1 }), release: vi.fn() }));
+vi.mock("../db/pool.js", () => ({ getPool: () => ({ connect: async () => tx }) }));
+
 vi.mock("../db/repositories/index.js", () => ({
   recordRepo: {
     create: vi.fn(),
@@ -19,6 +22,7 @@ vi.mock("../db/repositories/index.js", () => ({
   },
   transcriptRepo: {
     create: vi.fn().mockResolvedValue({}),
+    findByRecordId: vi.fn(),
   },
 }));
 
@@ -96,11 +100,25 @@ describe("createRecordAndProcess client_id idempotency [regression: fix-recordin
         client_id: "cid-uuid-1",
         status: "processing",
       }),
+      tx,
     );
+    expect(transcriptRepo.create).toHaveBeenCalledWith(expect.objectContaining({ record_id: "rec-new" }), tx);
+    expect(tx.query.mock.calls.map(([sql]) => sql)).toEqual(["BEGIN", "COMMIT"]);
 
     const dones = sentOfType(ws, "asr.done");
     expect(dones).toHaveLength(1);
     expect(dones[0].payload.recordId).toBe("rec-new");
+  });
+
+  it("原文写入失败时回滚，不回成功也不触发处理", async () => {
+    const ws = mockWs();
+    vi.mocked(recordRepo.create).mockResolvedValueOnce({ id: "rec-rollback" } as any);
+    vi.mocked(transcriptRepo.create).mockRejectedValueOnce(new Error("storage full"));
+    await expect(createRecordAndProcess(ws, mockSession(), "不能丢", 1)).rejects.toThrow("storage full");
+    expect(tx.query.mock.calls.map(([sql]) => sql)).toEqual(["BEGIN", "ROLLBACK"]);
+    expect(tx.release).toHaveBeenCalledTimes(1);
+    expect(sentOfType(ws, "asr.done")).toHaveLength(0);
+    expect(processEntry).not.toHaveBeenCalled();
   });
 
   it("should_not_attach_client_id_when_session_lacks_clientId", async () => {
@@ -137,11 +155,12 @@ describe("createRecordAndProcess client_id idempotency [regression: fix-recordin
     // 接管：写 transcript 到已有 record
     expect(transcriptRepo.create).toHaveBeenCalledWith(
       expect.objectContaining({ record_id: "rec-existing", text: "你好世界" }),
+      tx,
     );
     // 状态置 processing
-    expect(recordRepo.updateFields).toHaveBeenCalledWith(
-      "rec-existing",
-      expect.objectContaining({ status: "processing" }),
+    expect(tx.query).toHaveBeenCalledWith(
+      expect.stringMatching(/SET status = 'processing'.*user_id = .*status = 'pending_retry'/),
+      ["rec-existing", "u-1"],
     );
     // 照常触发 processEntry，带已有 recordId
     expect(processEntry).toHaveBeenCalledWith(
@@ -155,6 +174,7 @@ describe("createRecordAndProcess client_id idempotency [regression: fix-recordin
   });
 
   it("should_only_reply_asr_done_when_existing_record_already_processing", async () => {
+    vi.mocked(transcriptRepo.findByRecordId).mockResolvedValueOnce({ text: "数据库原话" } as any);
     // 场景 1.3 另一分支：已有 record 已 processing/completed → 不重复接管
     const ws = mockWs();
     vi.mocked(recordRepo.create).mockRejectedValue(pg23505());
@@ -178,6 +198,7 @@ describe("createRecordAndProcess client_id idempotency [regression: fix-recordin
     expect(processEntry).not.toHaveBeenCalled();
     // 只回 asr.done 携带已有 recordId
     const dones = sentOfType(ws, "asr.done");
+    expect(dones[0].payload.transcript).toBe("数据库原话");
     expect(dones).toHaveLength(1);
     expect(dones[0].payload.recordId).toBe("rec-existing");
   });

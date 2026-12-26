@@ -29,39 +29,31 @@ const noopPlugin: SystemIntentPlugin = {
   setAlarm: async () => {},
 };
 
-let _plugin: SystemIntentPlugin | null = null;
+let pluginPromise: Promise<{ plugin: SystemIntentPlugin }> | undefined;
 
 /**
- * 初始化插件（同步缓存，避免 async 函数 return Capacitor Proxy 触发 thenable check）
- * Capacitor registerPlugin 返回的 Proxy 会拦截 .then 访问，
- * 如果从 async 函数 return 该 Proxy，JS Promise 机制会触发 .then → 报错
+ * 缓存插件初始化。用对象包裹 Capacitor Proxy，避免 Promise 读取插件的 .then。
  */
-function ensurePlugin(): void {
-  if (_plugin) return;
-
-  const platform = getPlatform();
-
-  if (platform === "capacitor") {
+async function loadPlugin(): Promise<{ plugin: SystemIntentPlugin }> {
+  if (getPlatform() === "capacitor") {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { registerPlugin } = require("@capacitor/core");
-      _plugin = registerPlugin<SystemIntentPlugin>("SystemIntent");
+      const { registerPlugin } = await import("@capacitor/core");
+      return { plugin: registerPlugin<SystemIntentPlugin>("SystemIntent") };
     } catch {
-      _plugin = noopPlugin;
+      return { plugin: noopPlugin };
     }
-  } else {
-    _plugin = noopPlugin;
   }
+  return { plugin: noopPlugin };
 }
 
 const SystemIntent: SystemIntentPlugin = {
   async insertCalendarEvent(options) {
-    ensurePlugin();
-    return _plugin!.insertCalendarEvent(options);
+    const { plugin } = await (pluginPromise ??= loadPlugin());
+    return plugin.insertCalendarEvent(options);
   },
   async setAlarm(options) {
-    ensurePlugin();
-    return _plugin!.setAlarm(options);
+    const { plugin } = await (pluginPromise ??= loadPlugin());
+    return plugin.setAlarm(options);
   },
 };
 

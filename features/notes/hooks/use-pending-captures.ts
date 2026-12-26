@@ -21,12 +21,12 @@
 import { useState, useEffect, useCallback } from "react";
 import { captureStore, type CaptureRecord } from "@/shared/lib/capture-store";
 import { getCurrentUser } from "@/shared/lib/auth";
+import { CAPTURE_CLOUD_CHOICE_EVENT, canProcessCaptureInCloud } from "@/shared/lib/capture-cloud-choice";
+import { peekGuestBatchId } from "@/shared/lib/guest-session";
+import { sendTodoTextCapture } from "@/features/capture/lib/text-capture";
 
 /** 轮询间隔（ms）——仅在存在 pending 条目时生效 */
 const POLL_INTERVAL_MS = 3000;
-
-/** 单次拉取上限（本地未同步日记预期数量很小） */
-const FETCH_LIMIT = 50;
 
 export interface UsePendingCapturesResult {
   /** 待同步的日记捕获条目（按 createdAt 倒序，最新在前） */
@@ -44,14 +44,21 @@ export function usePendingCaptures(): UsePendingCapturesResult {
 
   const refresh = useCallback(async () => {
     try {
-      const rows = await captureStore.listByKind("diary", FETCH_LIMIT);
+      const rows = await captureStore.listByKind("diary", Infinity);
       // 账号隔离（Phase3 审查）：同设备多账号切换时，上一账号的未同步条目
       // 不得展示给当前账号——只显示 guest 条目（userId=null，待懒绑定归属）
       // 与当前登录用户自己的条目
       const currentUserId = getCurrentUser()?.id ?? null;
+      const guestBatch = peekGuestBatchId();
       const next = rows
         .filter((r) => r.syncStatus !== "synced")
-        .filter((r) => r.userId === null || r.userId === currentUserId)
+        .filter((r) => {
+          if (r.textCapture || r.recordingCloudGrant !== undefined) {
+            if (currentUserId) return r.userId === currentUserId;
+            return r.userId === null && !!guestBatch && r.guestBatchId === guestBatch;
+          }
+          return r.userId === null || r.userId === currentUserId;
+        })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       setPending(next);
     } catch {
@@ -67,14 +74,34 @@ export function usePendingCaptures(): UsePendingCapturesResult {
     const onCreated = () => {
       void refresh();
     };
+    const onUserChange = () => {
+      setPending([]);
+      void refresh();
+    };
     window.addEventListener("capture:created", onCreated);
+    window.addEventListener("capture:updated", onCreated);
+    window.addEventListener("capture:synced", onCreated);
+    window.addEventListener("auth:user-changed", onUserChange);
+    window.addEventListener(CAPTURE_CLOUD_CHOICE_EVENT, onCreated);
+    window.addEventListener("storage", onCreated);
     return () => {
       window.removeEventListener("capture:created", onCreated);
+      window.removeEventListener("capture:updated", onCreated);
+      window.removeEventListener("capture:synced", onCreated);
+      window.removeEventListener("auth:user-changed", onUserChange);
+      window.removeEventListener(CAPTURE_CLOUD_CHOICE_EVENT, onCreated);
+      window.removeEventListener("storage", onCreated);
     };
   }, [refresh]);
 
   // 仅在存在 pending 时轮询；pending 清空后 effect 依赖变化 → 自动停表
-  const hasPending = pending.length > 0;
+  const hasPending = pending.some((record) =>
+    record.textCapture ? record.syncStatus === "syncing" ||
+      (record.textCapture.context === "diary" &&
+        record.syncStatus === "captured" &&
+        canProcessCaptureInCloud(record.userId, record.textCapture.cloudGrant))
+      : record.recordingCloudGrant === undefined ||
+        canProcessCaptureInCloud(record.userId, record.recordingCloudGrant));
   useEffect(() => {
     if (!hasPending) return;
     const id = setInterval(() => {
@@ -86,7 +113,23 @@ export function usePendingCaptures(): UsePendingCapturesResult {
   const retry = useCallback(
     async (localId: string) => {
       try {
-        await captureStore.retryCapture(localId);
+        const record = pending.find((item) => item.localId === localId);
+        if (!record) return;
+        const userId = getCurrentUser()?.id ?? null;
+        if (record.textCapture) {
+          if (!userId || record.userId !== userId || !canProcessCaptureInCloud(userId, record.textCapture.cloudGrant)) return;
+          if (record.textCapture.context === "todo") {
+            await sendTodoTextCapture(localId, userId);
+            return;
+          }
+          const updated = await captureStore.updateIf(localId, (fresh) => {
+            if (fresh.userId !== getCurrentUser()?.id || fresh.syncStatus !== "failed") return null;
+            return { syncStatus: "captured", retryCount: 0, lastError: null, syncingAt: null };
+          });
+          if (!updated) return;
+        } else {
+          await captureStore.retryCapture(localId);
+        }
         // 复活后立即触发一次同步尝试（sync-orchestrator 监听此事件）
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("capture:created"));
@@ -97,12 +140,14 @@ export function usePendingCaptures(): UsePendingCapturesResult {
         await refresh();
       }
     },
-    [refresh],
+    [pending, refresh],
   );
 
   const remove = useCallback(
     async (localId: string) => {
       try {
+        const record = pending.find((item) => item.localId === localId);
+        if (!record || (record.userId !== null && record.userId !== getCurrentUser()?.id)) return;
         await captureStore.delete(localId);
       } catch {
         // 忽略删除失败
@@ -110,7 +155,7 @@ export function usePendingCaptures(): UsePendingCapturesResult {
         await refresh();
       }
     },
-    [refresh],
+    [pending, refresh],
   );
 
   return { pending, refresh, retry, remove };

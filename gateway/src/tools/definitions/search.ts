@@ -50,7 +50,15 @@ export const searchTool: ToolDefinition = {
     return {
       success: true,
       message: `找到 ${results.length} 个匹配结果`,
-      data: { results },
+      data: {
+        results: ctx.source === "mcp" && args.scope === "records"
+          ? results.filter((item) => item.type === "record").map(({ id, title, snippet }) => ({
+            id,
+            title: title.slice(0, 100),
+            snippet: snippet ?? "",
+          }))
+          : results,
+      },
       next_hint: "若要操作其中某一项，使用对应的 update 工具并传入 id",
     };
   },

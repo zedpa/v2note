@@ -16,6 +16,7 @@
 
 import type { CaptureRecord } from "./capture-store";
 import { captureStore } from "./capture-store";
+import { canProcessCaptureInCloud } from "./capture-cloud-choice";
 import { addWavHeader } from "@/features/recording/lib/audio-cache";
 
 export interface PushResult {
@@ -173,8 +174,26 @@ export function createPushCapture(deps: PushCaptureDeps = {}) {
       );
     }
 
+    if (c.textCapture) {
+      if (c.textCapture.context !== "diary") {
+        throw toPushError(undefined, "bad_request", "待办原文不通过后台同步发送");
+      }
+      const base = await getBase();
+      const token = await getToken();
+      if (!token || !c.userId || c.userId !== getCurrentUserId()) {
+        throw toPushError(undefined, "subject_mismatch", "当前登录账号已更改");
+      }
+      if (!canProcessCaptureInCloud(c.userId, c.textCapture.cloudGrant)) {
+        throw toPushError(undefined, "cloud_choice_changed", "云端处理设置已更改");
+      }
+      return pushManualText(c, base, token, fetchImpl);
+    }
+
     if (c.kind === "diary") {
-      return pushDiary(c, { getBase, getToken, fetchImpl, getAudioBlob, persistServerId });
+      const canUpload = c.recordingCloudGrant === undefined ? null : () =>
+        c.userId !== null && c.userId === getCurrentUserId() &&
+        canProcessCaptureInCloud(c.userId, c.recordingCloudGrant ?? null);
+      return pushDiary(c, { getBase, getToken, fetchImpl, getAudioBlob, persistServerId }, canUpload);
     }
     if (c.kind === "chat_user_msg") {
       return pushChatUserMsg(c, {
@@ -185,6 +204,35 @@ export function createPushCapture(deps: PushCaptureDeps = {}) {
     // todo_free_text 仍未实现——sync-orchestrator 会按 bad_request 分支标 failed。
     throw toPushError(undefined, "not_implemented", `kind=${c.kind} not implemented`);
   };
+}
+
+async function pushManualText(
+  capture: CaptureRecord,
+  base: string,
+  token: string,
+  fetchImpl: typeof fetch,
+): Promise<PushResult> {
+  const response = await fetchImpl(`${base}/api/v1/records/manual`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      client_id: capture.localId,
+      content: capture.text,
+      notebook: capture.notebook ?? undefined,
+      useAi: true,
+      source_type: capture.textCapture?.excerpt ? "material" : undefined,
+      created_at: capture.createdAt,
+    }),
+  });
+  if (!response.ok) {
+    const { code, message } = classifyHttpStatus(response.status, await readErrorBody(response));
+    throw toPushError(response.status, code, message);
+  }
+  const result = await response.json();
+  if (typeof result.id !== "string" || !result.id) {
+    throw toPushError(undefined, "network", "服务端没有返回记录编号");
+  }
+  return { serverId: result.id };
 }
 
 /** 默认 chat client 加载器（延迟 import 避免 SSR / 测试环境初始化） */
@@ -293,7 +341,11 @@ interface ResolvedDeps {
  * 注意：步骤 2 失败不影响幂等性——record 已经创建，下次重试 pushCapture 仍会命中
  * 同一 client_id 的 record，拿到相同 id，再次 POST /retry-audio 即可。
  */
-async function pushDiary(c: CaptureRecord, deps: ResolvedDeps): Promise<PushResult> {
+async function pushDiary(
+  c: CaptureRecord,
+  deps: ResolvedDeps,
+  canUpload: (() => boolean) | null,
+): Promise<PushResult> {
   const base = await Promise.resolve(deps.getBase());
   const token = await Promise.resolve(deps.getToken());
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -337,6 +389,9 @@ async function pushDiary(c: CaptureRecord, deps: ResolvedDeps): Promise<PushResu
     };
 
     let res: Response;
+    if (canUpload && (!token || !canUpload())) {
+      throw toPushError(undefined, "cloud_choice_changed", "录音云端处理设置已更改");
+    }
     try {
       res = await deps.fetchImpl(`${base}/api/v1/records`, {
         method: "POST",
@@ -381,6 +436,9 @@ async function pushDiary(c: CaptureRecord, deps: ResolvedDeps): Promise<PushResu
 
   // 3) 若有音频 → 上传 WAV
   if (audioPcm) {
+    if (canUpload && (!token || !canUpload())) {
+      throw toPushError(undefined, "cloud_choice_changed", "录音云端处理设置已更改");
+    }
     const wav = addWavHeader(audioPcm);
     const audioHeaders: Record<string, string> = {
       "Content-Type": "application/octet-stream",

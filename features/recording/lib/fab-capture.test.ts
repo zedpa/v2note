@@ -301,11 +301,11 @@ describe("createPcmGate [regression: fix-cold-resume-silent-loss]", () => {
     acceptChunk(new ArrayBuffer(200));
     expect(accepted).toHaveLength(2);
 
-    // finishRecording 开始：关门
+    // 正常录音收齐尾帧后，或用户取消时关闭
     gate.close();
     expect(gate.closed).toBe(true);
 
-    // 尾帧（stopRecording 期间 worklet 回调）应被丢弃
+    // 关闭后的任何迟到帧都应丢弃
     acceptChunk(new ArrayBuffer(400));
     acceptChunk(new ArrayBuffer(800));
     expect(accepted).toHaveLength(2); // 仍然是 2，未污染

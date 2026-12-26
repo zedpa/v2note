@@ -20,6 +20,7 @@ const CHAT_SKILLS = [
 ];
 
 interface ChatViewProps {
+  userId: string;
   dateRange: { start: string; end: string };
   onClose: () => void;
   initialMessage?: string;
@@ -33,7 +34,7 @@ interface ChatViewProps {
   skill?: string;
 }
 
-export function ChatView({ dateRange, onClose, initialMessage, title, mode: modeProp, commandContext, mood, moodText, deerState, skill }: ChatViewProps) {
+export function ChatView({ userId, dateRange, onClose, initialMessage, title, mode: modeProp, commandContext, mood, moodText, deerState, skill }: ChatViewProps) {
   const resolvedMode = modeProp ?? (initialMessage ? "command" : "review");
   const { messages, send, streaming, connected, connect, disconnect, confirmPlan, loadMore, loadingHistory, hasMore, clearHistory, retrySync, deleteSync } =
     useChat(dateRange, {
@@ -41,7 +42,25 @@ export function ChatView({ dateRange, onClose, initialMessage, title, mode: mode
       initialMessage,
       skill,
     });
-  const [input, setInput] = useState("");
+  const draftKey = `v2note:chat-draft:${userId}`;
+  const [input, setDraft] = useState(() => {
+    try {
+      return localStorage.getItem(draftKey) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const draftRef = useRef(input);
+  const setInput = useCallback((text: string) => {
+    draftRef.current = text;
+    setDraft(text);
+    try {
+      if (text) localStorage.setItem(draftKey, text);
+      else localStorage.removeItem(draftKey);
+    } catch {
+      // 输入框仍可用。
+    }
+  }, [draftKey]);
   /** 已选中的 skill，等用户发消息时附带 */
   const [activeSkill, setActiveSkill] = useState<{ name: string; label: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -49,7 +68,7 @@ export function ChatView({ dateRange, onClose, initialMessage, title, mode: mode
 
   // 语音转文字（gateway ASR）
   const voice = useVoiceToText({
-    onTranscript: (text) => setInput((prev) => prev ? prev + text : text),
+    onTranscript: (text) => setInput(draftRef.current + text),
     sourceContext: "chat",
   });
 
@@ -101,7 +120,7 @@ export function ChatView({ dateRange, onClose, initialMessage, title, mode: mode
     setSlashMenu(null);
     setActiveSkill({ name: skillName, label });
     inputRef.current?.focus();
-  }, []);
+  }, [setInput]);
 
   // Connect on mount only (不依赖 connect/disconnect 避免重复连接)
   const connectRef = useRef(connect);
@@ -174,7 +193,7 @@ export function ChatView({ dateRange, onClose, initialMessage, title, mode: mode
     }
     setInput("");
     inputRef.current?.focus();
-  }, [input, streaming, mergedCommandContext, send, activeSkill]);
+  }, [input, streaming, mergedCommandContext, send, activeSkill, setInput]);
 
   const toggleVoice = useCallback(() => {
     if (voice.recording) {

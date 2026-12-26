@@ -4,6 +4,12 @@ import { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { fabNotify } from "@/shared/lib/fab-notify";
+import { getCurrentUser } from "@/shared/lib/auth";
+import {
+  CAPTURE_CLOUD_CHOICE_EVENT,
+  readCaptureCloudChoice,
+  saveCaptureCloudChoice,
+} from "@/shared/lib/capture-cloud-choice";
 import {
   getSettings,
   updateSettings as saveSettings,
@@ -40,6 +46,30 @@ export function SettingsEditor({ onClose, onThemeChange }: SettingsEditorProps) 
   const [loading, setLoading] = useState(true);
   // 意见反馈抽屉（spec: feedback-loop.md 场景 1.2 — 入口从首页浮动按钮迁移到设置页）
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [cloudChoice, setCloudChoice] = useState<"local" | "cloud" | "">("");
+
+  useEffect(() => {
+    const refresh = () => setCloudChoice(readCaptureCloudChoice(getCurrentUser()?.id ?? null)?.mode ?? "");
+    refresh();
+    window.addEventListener("auth:user-changed", refresh);
+    window.addEventListener(CAPTURE_CLOUD_CHOICE_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("auth:user-changed", refresh);
+      window.removeEventListener(CAPTURE_CLOUD_CHOICE_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  const handleCloudChoice = (mode: "local" | "cloud") => {
+    const userId = getCurrentUser()?.id;
+    if (!userId) return;
+    try {
+      saveCaptureCloudChoice(userId, mode);
+    } catch {
+      fabNotify.error("云端处理设置保存失败，可重试");
+    }
+  };
 
   useEffect(() => {
     async function load() {
@@ -143,6 +173,24 @@ export function SettingsEditor({ onClose, onThemeChange }: SettingsEditorProps) 
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-4 py-4">
+          <div className="mb-6 rounded-xl bg-card border border-border/50 p-3">
+            <label htmlFor="text-cloud-setting" className="block text-sm font-medium">云端处理</label>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              用于整理日记、识别待办和转写录音。允许后从新录入开始生效。
+            </p>
+            <select
+              id="text-cloud-setting"
+              data-testid="text-cloud-setting"
+              value={cloudChoice}
+              onChange={(event) => handleCloudChoice(event.target.value as "local" | "cloud")}
+              className="mt-2 min-h-12 rounded-lg border border-border/50 bg-secondary/50 px-2 text-sm"
+            >
+              <option value="" disabled>未选择</option>
+              <option value="local">仅保存在本机</option>
+              <option value="cloud">允许云端处理</option>
+            </select>
+          </div>
+
           {/* IM 绑定管理 */}
           <div className="mb-6">
             <h3 className="text-xs font-semibold text-muted-foreground uppercase mb-3">

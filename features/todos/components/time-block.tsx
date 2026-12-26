@@ -11,7 +11,8 @@ import { TaskCardEmpty } from "./task-card-empty";
 interface TimeBlockProps {
   config: TimeSlotConfig;
   group: TimeSlotGroup;
-  onToggle: (id: string) => void;
+  emptyHint?: string;
+  onToggle: (id: string) => void | Promise<boolean>;
   onPress: (todo: TodoDTO) => void;
   onAdd: () => void;
   onPostpone: (id: string) => void;
@@ -20,7 +21,7 @@ interface TimeBlockProps {
   onSwipeOpenChange: (id: string | null) => void;
 }
 
-export function TimeBlock({ config, group, onToggle, onPress, onAdd, onPostpone, onRemove, swipeOpenId, onSwipeOpenChange }: TimeBlockProps) {
+export function TimeBlock({ config, group, emptyHint, onToggle, onPress, onAdd, onPostpone, onRemove, swipeOpenId, onSwipeOpenChange }: TimeBlockProps) {
   const [collapsed, setCollapsed] = useState(false);
   const Icon = config.icon;
   const pendingCount = group.pending.length;
@@ -54,7 +55,7 @@ export function TimeBlock({ config, group, onToggle, onPress, onAdd, onPostpone,
       {!collapsed && (
         <>
           {isEmpty ? (
-            <TaskCardEmpty hint={config.emptyHint} onAdd={onAdd} />
+            <TaskCardEmpty hint={emptyHint ?? config.emptyHint} onAdd={onAdd} />
           ) : (
             <div className="flex flex-col gap-3">
               {/* 未完成 */}
@@ -62,6 +63,7 @@ export function TimeBlock({ config, group, onToggle, onPress, onAdd, onPostpone,
                 <SwipeableTaskItem
                   key={todo.id}
                   todo={todo}
+                  showStartTime={config.key !== "anytime"}
                   onToggle={onToggle}
                   onPress={onPress}
                   onPostpone={onPostpone}
@@ -78,6 +80,7 @@ export function TimeBlock({ config, group, onToggle, onPress, onAdd, onPostpone,
                     <SwipeableTaskItem
                       key={todo.id}
                       todo={todo}
+                      showStartTime={config.key !== "anytime"}
                       onToggle={onToggle}
                       onPress={onPress}
                       onPostpone={onPostpone}

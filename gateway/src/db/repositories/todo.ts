@@ -236,36 +236,56 @@ export async function createMany(
   );
 }
 
+interface TodoUpdate {
+  text?: string;
+  done?: boolean;
+  estimated_minutes?: number | null;
+  scheduled_start?: string | null;
+  scheduled_end?: string | null;
+  priority?: number;
+  impact?: number;
+  ai_actionable?: boolean;
+  ai_action_plan?: string[] | null;
+  goal_id?: string | null;
+  level?: number;
+  status?: string;
+  reminder_at?: string | null;
+  reminder_before?: number | null;
+  reminder_types?: string[] | null;
+  reminder_sent?: boolean;
+  recurrence_rule?: string | null;
+  recurrence_end?: string | null;
+  recurrence_parent_id?: string | null;
+  wiki_page_id?: string | null;
+}
+
+const ownedTodo = (userParam: string) =>
+  `(user_id = ${userParam} OR (user_id IS NULL AND EXISTS (
+    SELECT 1 FROM record WHERE record.id = todo.record_id AND record.user_id = ${userParam}
+  )))`;
+
 export async function update(
   id: string,
-  fields: {
-    text?: string;
-    done?: boolean;
-    estimated_minutes?: number | null;
-    scheduled_start?: string | null;
-    scheduled_end?: string | null;
-    priority?: number;
-    impact?: number;
-    ai_actionable?: boolean;
-    ai_action_plan?: string[] | null;
-    goal_id?: string | null;
-    level?: number;
-    status?: string;
-    // 提醒
-    reminder_at?: string | null;
-    reminder_before?: number | null;
-    reminder_types?: string[] | null;
-    reminder_sent?: boolean;
-    // 周期
-    recurrence_rule?: string | null;
-    recurrence_end?: string | null;
-    recurrence_parent_id?: string | null;
-    wiki_page_id?: string | null;
-  },
+  fields: TodoUpdate,
   client?: Queryable,
 ): Promise<void> {
+  await updateFields(id, fields, client);
+}
+
+/** Browser writes must match the authenticated owner, including record-owned legacy rows. */
+export async function updateByUser(id: string, userId: string, fields: TodoUpdate): Promise<boolean> {
+  return updateFields(id, fields, undefined, userId);
+}
+
+async function updateFields(
+  id: string,
+  fields: TodoUpdate,
+  client?: Queryable,
+  userId?: string,
+): Promise<boolean> {
   const sets: string[] = [];
   const params: any[] = [];
+  const placeholders = new Map<string, string>();
   let i = 1;
 
   // 通用字段遍历，减少重复代码
@@ -294,15 +314,33 @@ export async function update(
 
   for (const [col, val, transform] of entries) {
     if (val !== undefined) {
-      sets.push(`${col} = $${i++}`);
+      const placeholder = `$${i++}`;
+      placeholders.set(col, placeholder);
+      sets.push(`${col} = ${placeholder}`);
       params.push(transform ? transform(val) : val);
     }
   }
 
-  if (sets.length === 0) return;
-  sets.push(`updated_at = now()`);
+  if (sets.length === 0) {
+    if (userId === undefined) return false;
+    return !!await queryOne(`SELECT id FROM todo WHERE id = $1 AND ${ownedTodo("$2")}`, [id, userId], client);
+  }
+  if (userId !== undefined && (fields.scheduled_start !== undefined || fields.reminder_before !== undefined)) {
+    if (fields.reminder_at === undefined) {
+      const start = `${placeholders.get("scheduled_start") ?? "scheduled_start"}::timestamptz`;
+      const minutes = `${placeholders.get("reminder_before") ?? "reminder_before"}::integer`;
+      sets.push(`reminder_at = CASE WHEN ${minutes} > 0 THEN ${start} - ${minutes} * INTERVAL '1 minute' END`);
+    }
+    sets.push("reminder_sent = false");
+  }
+  sets.push("updated_at = now()");
   params.push(id);
-  await execute(`UPDATE todo SET ${sets.join(", ")} WHERE id = $${i}`, params, client);
+  let ownership = "";
+  if (userId !== undefined) {
+    params.push(userId);
+    ownership = ` AND ${ownedTodo(`$${params.length}`)}`;
+  }
+  return (await execute(`UPDATE todo SET ${sets.join(", ")} WHERE id = $${i}${ownership}`, params, client)) > 0;
 }
 
 /** 批量迁移 wiki_page_id 引用（merge 时用） */
@@ -320,6 +358,10 @@ export async function transferWikiPageRef(
 
 export async function del(id: string): Promise<void> {
   await execute(`DELETE FROM todo WHERE id = $1`, [id]);
+}
+
+export async function deleteByUser(id: string, userId: string): Promise<boolean> {
+  return (await execute(`DELETE FROM todo WHERE id = $1 AND ${ownedTodo("$2")}`, [id, userId])) > 0;
 }
 
 export async function toggle(id: string): Promise<Todo | null> {

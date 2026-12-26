@@ -1,0 +1,163 @@
+"use client";
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SwipeableTaskItem = SwipeableTaskItem;
+const jsx_runtime_1 = require("react/jsx-runtime");
+const react_1 = require("react");
+const lucide_react_1 = require("lucide-react");
+const task_item_1 = require("./task-item");
+const haptics_1 = require("@/shared/lib/haptics");
+const LEFT_THRESHOLD = 60;
+const RIGHT_THRESHOLD = 80;
+const ACTION_WIDTH = 120;
+function SwipeableTaskItem({ todo, onToggle, onPress, onPostpone, onRemove, openId, onOpenChange, }) {
+    const containerRef = (0, react_1.useRef)(null);
+    const cardRef = (0, react_1.useRef)(null);
+    const [offsetX, setOffsetX] = (0, react_1.useState)(0);
+    const [transitioning, setTransitioning] = (0, react_1.useState)(false);
+    const offsetRef = (0, react_1.useRef)(0);
+    const settledOffsetRef = (0, react_1.useRef)(0);
+    const touchRef = (0, react_1.useRef)(null);
+    const moveTo = (0, react_1.useCallback)((offset, animate) => {
+        offsetRef.current = offset;
+        setTransitioning(animate);
+        setOffsetX(offset);
+    }, []);
+    const settle = (0, react_1.useCallback)((offset) => {
+        settledOffsetRef.current = offset;
+        moveTo(offset, true);
+    }, [moveTo]);
+    (0, react_1.useLayoutEffect)(() => {
+        if (openId !== todo.id && settledOffsetRef.current !== 0) {
+            touchRef.current = null;
+            settle(0);
+        }
+    }, [openId, todo.id, settle]);
+    (0, react_1.useEffect)(() => {
+        const el = cardRef.current;
+        if (!el)
+            return;
+        const onStart = (e) => {
+            const touch = e.changedTouches[0];
+            if (!touch || touchRef.current)
+                return;
+            const transform = window.getComputedStyle(el).transform;
+            const startOffset = transform !== "none" && typeof DOMMatrixReadOnly !== "undefined"
+                ? new DOMMatrixReadOnly(transform).m41
+                : offsetRef.current;
+            touchRef.current = {
+                identifier: touch.identifier,
+                startX: touch.clientX,
+                startY: touch.clientY,
+                startOffset,
+                dx: 0,
+                locked: null,
+                hapticFired: false,
+            };
+            moveTo(startOffset, false);
+        };
+        const onMove = (e) => {
+            const t = touchRef.current;
+            if (!t)
+                return;
+            const touch = Array.from(e.touches).find(({ identifier }) => identifier === t.identifier);
+            if (!touch)
+                return;
+            const dx = touch.clientX - t.startX;
+            const dy = touch.clientY - t.startY;
+            if (!t.locked && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+                t.locked = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+                if (t.locked === "v" && offsetRef.current !== settledOffsetRef.current) {
+                    moveTo(settledOffsetRef.current, true);
+                }
+            }
+            if (t.locked !== "h")
+                return;
+            e.preventDefault();
+            t.dx = dx;
+            const maxOffset = todo.done ? 0 : RIGHT_THRESHOLD * 1.5;
+            const offset = Math.max(-ACTION_WIDTH * 1.2, Math.min(maxOffset, t.startOffset + dx));
+            if (!t.hapticFired && (offset < -LEFT_THRESHOLD || (offset > RIGHT_THRESHOLD && dx > RIGHT_THRESHOLD))) {
+                t.hapticFired = true;
+                void (0, haptics_1.hapticsImpactLight)();
+            }
+            moveTo(offset, false);
+        };
+        const releaseTouch = (e) => {
+            const t = touchRef.current;
+            if (!t || !Array.from(e.changedTouches).some(({ identifier }) => identifier === t.identifier)) {
+                return null;
+            }
+            touchRef.current = null;
+            return t;
+        };
+        const restore = () => {
+            if (offsetRef.current !== settledOffsetRef.current) {
+                moveTo(settledOffsetRef.current, true);
+            }
+        };
+        const onEnd = (e) => {
+            const t = releaseTouch(e);
+            if (!t)
+                return;
+            if (t.locked !== "h") {
+                restore();
+                return;
+            }
+            const offset = offsetRef.current;
+            const wasOpen = settledOffsetRef.current !== 0;
+            if (offset > RIGHT_THRESHOLD && t.dx > RIGHT_THRESHOLD && !todo.done) {
+                settle(0);
+                onOpenChange(null);
+                void (0, haptics_1.hapticsNotifySuccess)();
+                onToggle(todo.id);
+            }
+            else if (offset < -LEFT_THRESHOLD) {
+                settle(-ACTION_WIDTH);
+                onOpenChange(todo.id);
+            }
+            else {
+                settle(0);
+                if (wasOpen)
+                    onOpenChange(null);
+            }
+        };
+        const onCancel = (e) => {
+            if (releaseTouch(e))
+                restore();
+        };
+        el.addEventListener("touchstart", onStart, { passive: true });
+        el.addEventListener("touchmove", onMove, { passive: false });
+        el.addEventListener("touchend", onEnd, { passive: true });
+        el.addEventListener("touchcancel", onCancel, { passive: true });
+        return () => {
+            el.removeEventListener("touchstart", onStart);
+            el.removeEventListener("touchmove", onMove);
+            el.removeEventListener("touchend", onEnd);
+            el.removeEventListener("touchcancel", onCancel);
+        };
+    }, [todo.done, todo.id, onToggle, onOpenChange, moveTo, settle]);
+    const handlePostpone = (0, react_1.useCallback)(() => {
+        touchRef.current = null;
+        settle(0);
+        onOpenChange(null);
+        onPostpone(todo.id);
+    }, [todo.id, onPostpone, onOpenChange, settle]);
+    const handleRemove = (0, react_1.useCallback)(() => {
+        void (0, haptics_1.hapticsNotifyWarning)();
+        touchRef.current = null;
+        settle(0);
+        onOpenChange(null);
+        onRemove(todo.id);
+    }, [todo.id, onRemove, onOpenChange, settle]);
+    const rightReveal = Math.min(1, Math.max(0, offsetX / RIGHT_THRESHOLD));
+    const leftReveal = Math.min(1, Math.max(0, -offsetX / LEFT_THRESHOLD));
+    return ((0, jsx_runtime_1.jsxs)("div", { ref: containerRef, className: "relative overflow-hidden rounded-xl", "data-testid": "swipeable-task-item", children: [(0, jsx_runtime_1.jsxs)("div", { className: "absolute inset-0 flex items-center px-4 bg-emerald-500 dark:bg-emerald-600 rounded-xl", style: { opacity: rightReveal }, children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Check, { className: "h-6 w-6 text-white" }), (0, jsx_runtime_1.jsx)("span", { className: "ml-2 text-sm font-medium text-white", children: "\u5B8C\u6210" })] }), (0, jsx_runtime_1.jsxs)("div", { className: "absolute inset-y-0 right-0 flex items-stretch rounded-r-xl", style: { width: ACTION_WIDTH, opacity: leftReveal }, children: [(0, jsx_runtime_1.jsxs)("button", { onClick: handlePostpone, className: "flex flex-1 flex-col items-center justify-center bg-amber-500 dark:bg-amber-500 text-white text-xs gap-1", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Clock, { className: "h-4 w-4" }), "\u63A8\u8FDF"] }), (0, jsx_runtime_1.jsxs)("button", { onClick: handleRemove, className: "flex flex-1 flex-col items-center justify-center bg-red-500 dark:bg-red-500 text-white text-xs gap-1 rounded-r-xl", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { className: "h-4 w-4" }), "\u5220\u9664"] })] }), (0, jsx_runtime_1.jsx)("div", { ref: cardRef, style: {
+                    transform: `translateX(${offsetX}px)`,
+                    transition: transitioning ? "transform 0.25s ease-out" : "none",
+                }, onTransitionEnd: (e) => {
+                    if (e.target === e.currentTarget && e.propertyName === "transform") {
+                        setTransitioning(false);
+                    }
+                }, children: (0, jsx_runtime_1.jsx)(task_item_1.TaskItem, { todo: todo, onToggle: onToggle, onPress: onPress }) })] }));
+}

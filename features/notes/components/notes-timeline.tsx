@@ -20,6 +20,7 @@ import { InsightCard } from "./insight-card";
 import { MarkdownContent } from "@/shared/components/markdown-content";
 import { api } from "@/shared/lib/api";
 import { fetchTopics } from "@/shared/lib/api/topics";
+import { calendarDateParts, parseCalendarDate, timestampToLocalCalendarDate } from "@/shared/lib/calendar-date";
 
 interface NotesTimelineProps {
   filter?: string;
@@ -52,12 +53,9 @@ type FlatRow =
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
-function parseDayGroup(dateStr: string): { day: number; monthWeekday: string } {
-  const d = new Date(dateStr + "T00:00:00");
-  const month = d.getMonth() + 1;
-  const day = d.getDate();
-  const weekday = WEEKDAYS[d.getDay()];
-  return { day, monthWeekday: `${month}月 周${weekday}` };
+function parseDayGroup(d: Date): { day: number; monthWeekday: string } {
+  const { month, day, weekday } = calendarDateParts(d);
+  return { day, monthWeekday: `${month}月 周${WEEKDAYS[weekday]}` };
 }
 
 export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, onOpenOverlay, onRegisterRefresh, scrollContainerRef }: NotesTimelineProps) {
@@ -144,14 +142,17 @@ export function NotesTimeline({ filter, notebook, wikiPageFilter, onOpenChat, on
 
     const map = new Map<string, NoteItem[]>();
     for (const note of filtered) {
-      const date = note.created_at.split("T")[0];
+      const date = timestampToLocalCalendarDate(note.created_at);
+      if (!date) continue;
       if (!map.has(date)) map.set(date, []);
       map.get(date)!.push(note);
     }
 
     const groups: DayGroup[] = [];
     for (const [date, dayNotes] of map) {
-      const { day, monthWeekday } = parseDayGroup(date);
+      const parsed = parseCalendarDate(date);
+      if (!parsed) continue;
+      const { day, monthWeekday } = parseDayGroup(parsed);
       groups.push({
         date,
         day,

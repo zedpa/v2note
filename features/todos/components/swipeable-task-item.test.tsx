@@ -115,6 +115,41 @@ describe("SwipeableTaskItem", () => {
     vi.clearAllMocks();
   });
 
+  it("中断 25 次均不提交且回到起点，下一次手势仍生效", () => {
+    const { getByTestId } = render(<SwipeableTaskItem todo={makeTodo()} {...defaultProps} />);
+    const face = getByTestId("swipeable-task-item").lastElementChild as HTMLElement;
+    for (let i = 0; i < 25; i++) {
+      act(() => { face.dispatchEvent(new TouchEvent("touchstart", createTouchInit(180, 120))); });
+      act(() => { face.dispatchEvent(new TouchEvent("touchmove", createTouchInit(i % 2 ? 70 : 280, 120))); });
+      act(() => { face.dispatchEvent(new TouchEvent("touchcancel", { touches: [] })); });
+      expect(face.style.transform).toBe("translateX(0px)");
+    }
+    expect(defaultProps.onToggle).not.toHaveBeenCalled();
+    simulateSwipe(face, 100);
+    expect(defaultProps.onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("展开后立即反向多帧拖动，短拖保持展开，关闭会清除父级标记", () => {
+    const setOpen = vi.fn();
+    const { container } = render(
+      <SwipeableTaskItem {...defaultProps} todo={makeTodo()} openId="todo-1" onOpenChange={setOpen} />,
+    );
+    const face = container.querySelector('[data-testid="swipeable-task-item"]')!.lastElementChild as HTMLElement;
+    simulateSwipe(face, -96);
+    expect(face.style.transform).toBe("translateX(-120px)");
+    act(() => { face.dispatchEvent(new TouchEvent("touchstart", createTouchInit(100, 120))); });
+    for (const delta of [17, 33, 35]) {
+      act(() => { face.dispatchEvent(new TouchEvent("touchmove", createTouchInit(100 + delta, 120))); });
+      expect(face.style.transform).toBe(`translateX(${-120 + delta}px)`);
+    }
+    act(() => { face.dispatchEvent(new TouchEvent("touchend", { touches: [] })); });
+    expect(face.style.transform).toBe("translateX(-120px)");
+    simulateSwipe(face, 76);
+    expect(face.style.transform).toBe("translateX(0px)");
+    expect(setOpen).toHaveBeenLastCalledWith(null);
+    expect(defaultProps.onToggle).not.toHaveBeenCalled();
+  });
+
   // ── 场景 1.11: 左滑露出操作按钮 ──────────────────────────────
 
   describe("场景 1.11: 左滑露出操作按钮", () => {

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>日期与待办 · 交互实验室</title>
+  <link rel="stylesheet" href="/date-lab.css">
+  <script type="module" src="/date-lab.mjs"></script>
+</head>
+<body>
+  <header class="date-lab-header">
+    <a href="/studio">交互实验室</a>
+    <nav aria-label="日期原型">
+      <a href="?variant=split">弹性分屏</a><a href="?variant=dial">日期唱盘</a><a href="?variant=compose">中缝速记</a>
+    </nav>
+    <button type="button" class="date-sound" aria-pressed="true">音效</button>
+  </header>
+  <main id="date-lab"></main>
+  <div class="date-notice" hidden><span role="status"></span><button type="button" data-undo>撤销</button></div>
+  <dialog class="date-dialog">
+    <form>
+      <header><h2>添加待办</h2><button type="button" data-close aria-label="关闭">×</button></header>
+      <label>待办<input name="title" data-task-title required maxlength="80" placeholder="要做什么？"></label>
+      <label>时间<input type="time" name="time" value="09:00" required></label>
+      <button type="submit" data-submit>添加</button>
+    </form>
+  </dialog>
+</body>
+</html>

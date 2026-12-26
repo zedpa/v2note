@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useMemo, useEffect } from "react";
+import { useCallback, useState, useMemo } from "react";
 import { TIME_SLOTS, type TimeSlot } from "../lib/time-slots";
 import type { TimeSlotGroup, TodoDTO } from "../lib/todo-types";
 import { TimeViewHeader } from "./time-view-header";
@@ -14,7 +14,7 @@ interface TimeViewProps {
   selectedDate: string;
   onDateChange: (date: string) => void;
   timeSlotGroups: TimeSlotGroup[];
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => void | Promise<boolean>;
   onPress: (todo: TodoDTO) => void;
   onCreate: (params: {
     text: string;
@@ -54,7 +54,7 @@ export function TimeView({
   const [calendarExpanded, setCalendarExpanded] = useState(false);
 
 
-  const today = useMemo(() => getLocalToday(), []);
+  const today = getLocalToday();
 
   const dateDots = useMemo(
     () => computeDateDots(allTodos ?? [], viewedDates, today),
@@ -110,6 +110,7 @@ export function TimeView({
           key={TIME_SLOTS[i].key}
           config={TIME_SLOTS[i]}
           group={group}
+          emptyHint={group.slot === "anytime" && selectedDate !== today ? "当天随时可做的事" : undefined}
           onToggle={onToggle}
           onPress={onPress}
           onAdd={() => handleAdd(TIME_SLOTS[i].key)}

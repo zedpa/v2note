@@ -27,6 +27,7 @@ function makeTodo(overrides: Partial<TodoDTO> = {}): TodoDTO {
     goal_title: null,
     reminder_at: null,
     reminder_before: null,
+    reminder_types: null,
     ...overrides,
   };
 }

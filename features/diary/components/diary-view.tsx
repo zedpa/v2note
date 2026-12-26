@@ -10,32 +10,28 @@ import {
   type DiaryEntry,
 } from "@/shared/lib/api/notebooks";
 import { on } from "@/features/recording/lib/events";
+import { calendarDateParts, calendarDaysBetween, parseCalendarDate, toLocalCalendarDate, toUtcCalendarDate } from "@/shared/lib/calendar-date";
 
 interface DiaryViewProps {
   notebook: string;
 }
 
 function formatDate(dateStr: string): string {
-  // Handle both "2026-03-13" and "2026-03-13T00:00:00.000Z" formats
-  const dateOnly = dateStr.split("T")[0];
-  const d = new Date(dateOnly + "T00:00:00");
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const diff = Math.floor((today.getTime() - d.getTime()) / 86400000);
+  const d = parseCalendarDate(dateStr);
+  const today = parseCalendarDate(toLocalCalendarDate(new Date()));
+  if (!d || !today) return dateStr;
+  const diff = calendarDaysBetween(today, d);
   if (diff === 0) return "今天";
   if (diff === 1) return "昨天";
   if (diff === 2) return "前天";
-  const month = d.getMonth() + 1;
-  const day = d.getDate();
-  const weekday = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
-  return `${month}月${day}日 周${weekday}`;
+  const { month, day, weekday } = calendarDateParts(d);
+  return `${month}月${day}日 周${["日", "一", "二", "三", "四", "五", "六"][weekday]}`;
 }
 
 function getDateStr(offset: number): string {
   const d = new Date();
   d.setDate(d.getDate() + offset);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return toLocalCalendarDate(d);
 }
 
 const NOTEBOOK_COLORS: Record<string, string> = {
@@ -64,8 +60,12 @@ export function DiaryView({ notebook }: DiaryViewProps) {
     setLoading(summaries.length === 0);
     listDiarySummaries(notebook, getDateStr(-30), getDateStr(0))
       .then((items) => {
-        setSummaries(items);
-        if (items.length > 0 && !selectedDate) setSelectedDate(items[0].entry_date);
+        const normalized = items.map((item) => {
+          const day = parseCalendarDate(item.entry_date);
+          return day ? { ...item, entry_date: toUtcCalendarDate(day) } : item;
+        });
+        setSummaries(normalized);
+        if (normalized.length > 0 && !selectedDate) setSelectedDate(normalized[0].entry_date);
       })
       .catch(() => {})
       .finally(() => setLoading(false));

@@ -12,7 +12,7 @@ const MAX_VISIBLE_PENDING = 5;
 interface ProjectCardProps {
   group: ProjectGroup;
   color: ProjectColor;
-  onToggle: (id: string) => void;
+  onToggle: (id: string) => void | Promise<boolean>;
   onPress: (todo: TodoDTO) => void;
   onAdd: (parentId?: string) => void;
   onPostpone: (id: string) => void;

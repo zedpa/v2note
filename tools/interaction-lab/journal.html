@@ -1,0 +1,69 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日记</title>
+<link rel="stylesheet" href="/journal.css">
+<script type="module" src="/journal.mjs"></script>
+</head>
+<body>
+<div class="journal">
+  <header class="toolbar">
+    <a class="studio" href="/studio">← 返回工作台</a>
+    <strong>日记</strong>
+    <div class="tools">
+      <button type="button" data-font aria-pressed="false">大字</button>
+      <button type="button" data-write>随手写</button>
+    </div>
+  </header>
+  <nav class="dates" aria-label="切换日记日期，可左右滑动" title="左右滑动可切换日期">
+    <button type="button" data-prev-day aria-label="前一天">‹</button>
+    <time data-date><span data-calendar></span> <span data-weekday></span></time>
+    <button type="button" data-next-day aria-label="后一天">›</button>
+    <button type="button" data-today>今天</button>
+  </nav>
+  <main class="day">
+    <div class="art" aria-hidden="true">
+      <svg viewBox="0 0 420 125" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <g stroke="currentColor" stroke-width=".85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 54C60 41 102 47 142 57S222 72 263 55 354 45 417 54M5 63C66 51 96 54 132 62M275 61C332 48 384 50 415 61M6 75c49-13 95-10 140 2M290 75c42-10 79-9 124-1M18 87l36-3m19 0 24 1m225 1 39-2m14 0 31 4"/>
+          <path d="M121 58c20-35 52-48 91-48s68 17 89 47m-167 4c20-28 47-39 78-39 32 0 63 15 76 38M119 59l16 4m151-2 17-4M124 53c18-20 48-32 75-33m17 0c28 1 53 14 77 34m-147-26 4 7m13-15 3 7m15-13 2 8m18-11v8m20-8-1 9m21-5-2 8m20-1-4 7m19 2-5 7"/>
+          <path d="M45 54V19m0 11-19-9m19 16 12-8M24 25c-9-2-11-8-3-12-2-6 7-10 11-7 2-8 14-8 18-2 8-4 16 0 15 6 9 1 9 10 3 13-1 6-8 8-16 4m303 25V21m0 9-13-8m13 14 13-7m-29-3c-9-4-7-12 1-14 1-8 9-9 14-6 6-5 14-4 17 3 10 0 14 8 7 14-3 4-9 5-14 4"/>
+          <path d="M98 96h42m13 5h27m58-7h32m17 4h42m-163 14h40m13-3h19m14 5h30M27 107h36m304-6h30"/>
+          <path d="M186 83h46l-7 7h-31zm15 0V70h18v13m-21-13h24m-13 4v7" />
+        </g>
+      </svg>
+    </div>
+    <div class="entries" data-entries></div>
+    <aside class="time-rail" aria-label="定位原话">
+      <label for="time-position">时刻</label>
+      <div data-time-points></div>
+      <input data-timeline id="time-position" type="range" min="0" value="0" step="1" aria-label="按时间定位">
+    </aside>
+  </main>
+</div>
+<dialog data-reader aria-labelledby="reader-title">
+  <header><button type="button" data-close-reader>← 返回日记</button></header>
+  <div class="reader-content">
+    <div data-reader-meta class="meta"></div>
+    <h2 id="reader-title"></h2>
+    <div data-reader-text class="prose"></div>
+  </div>
+</dialog>
+<dialog data-composer aria-labelledby="write-title">
+  <form data-write-form>
+    <h2 id="write-title">随手写</h2>
+    <p id="write-scope">追加在这一天。仅保存在本次预览中。</p>
+    <label for="new-note">记下一句话</label>
+    <textarea id="new-note" required maxlength="5000" aria-describedby="write-scope"></textarea>
+    <div class="form-actions">
+      <button type="button" data-cancel-write>取消</button>
+      <button type="button" data-save-note>记下</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>
+
+

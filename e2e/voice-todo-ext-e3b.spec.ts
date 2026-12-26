@@ -70,7 +70,8 @@ test.describe.serial("E3b 待办详情查看原文", () => {
 
   // ── 0. 注册 + 创建测试数据 ──
 
-  test("注册并创建测试待办", { timeout: 60_000 }, async () => {
+  test("注册并创建测试待办", async () => {
+    test.setTimeout(60_000);
     // 注册 & 登录
     await gw("POST", "/api/v1/auth/register", { phone, password });
     const { data } = await gw("POST", "/api/v1/auth/login", { phone, password });

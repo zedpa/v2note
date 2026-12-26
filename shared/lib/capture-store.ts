@@ -66,6 +66,15 @@ export interface CaptureRecord {
    * 老数据兼容：DB schema 升级时旧行读取时自动补 null（见 normalizeRecord）。
    */
   guestBatchId: string | null;
+  /** 本机原文及这条文字获准使用的授权标识。旧条目没有此字段。 */
+  textCapture?: {
+    cloudGrant: string | null;
+    context: "diary" | "todo";
+    excerpt: boolean;
+    todoDelivery?: "unsent" | "uncertain" | "completed";
+  };
+  /** FAB 新录音的授权标识。null 表示录音仅保存在本机。 */
+  recordingCloudGrant?: string | null;
 }
 
 /** C1：租约超时阈值（毫秒）。超过该时间未 synced 的 syncing 条目视为悬挂，允许被回收重推。 */
@@ -231,6 +240,8 @@ async function create(input: CaptureCreateInput): Promise<CaptureRecord> {
       retryCount: 0,
       syncingAt: null,
       guestBatchId,
+      ...(input.textCapture && { textCapture: input.textCapture }),
+      ...(input.recordingCloudGrant !== undefined && { recordingCloudGrant: input.recordingCloudGrant }),
     };
 
     // 跨 store 原子写入
@@ -279,13 +290,22 @@ async function create(input: CaptureCreateInput): Promise<CaptureRecord> {
  * 调用方需要在 worker 循环中捕获此异常并 continue。
  */
 async function update(localId: string, patch: Partial<CaptureRecord>): Promise<void> {
+  await updateIf(localId, () => patch);
+}
+
+/** 按当前条目在同一个事务中决定是否写入，用于跨窗口发送与重试。 */
+async function updateIf(
+  localId: string,
+  getPatch: (record: CaptureRecord) => Partial<CaptureRecord> | null,
+): Promise<boolean> {
   const db = await openDB();
   try {
-    const missing = await new Promise<boolean>((resolve, reject) => {
+    return await new Promise<boolean>((resolve, reject) => {
       const tx = db.transaction(CAPTURES_STORE, "readwrite");
       const store = tx.objectStore(CAPTURES_STORE);
       const getReq = store.get(localId);
       let wasMissing = false;
+      let updated = false;
       let invariantError: GuestBatchConflictError | null = null;
       getReq.onsuccess = () => {
         const row = getReq.result as CaptureRecord | undefined;
@@ -293,6 +313,8 @@ async function update(localId: string, patch: Partial<CaptureRecord>): Promise<v
           wasMissing = true;
           return;
         }
+        const patch = getPatch(normalizeRecord(row));
+        if (!patch) return;
         const next = normalizeRecord({ ...row, ...patch, localId }); // 保护主键 + 补 guestBatchId 默认
         // Phase 8：互斥校验
         if (next.userId !== null && next.guestBatchId !== null) {
@@ -301,8 +323,11 @@ async function update(localId: string, patch: Partial<CaptureRecord>): Promise<v
           return;
         }
         store.put(next);
+        updated = true;
       };
-      tx.oncomplete = () => resolve(wasMissing);
+      tx.oncomplete = () => wasMissing
+        ? reject(new CaptureNotFoundError(localId))
+        : resolve(updated);
       tx.onerror = () => {
         // 如果是因 invariantError 主动 abort 的，优先抛出语义错误
         if (invariantError) reject(invariantError);
@@ -313,9 +338,6 @@ async function update(localId: string, patch: Partial<CaptureRecord>): Promise<v
         else reject(tx.error ?? new Error("Transaction aborted"));
       };
     });
-    if (missing) {
-      throw new CaptureNotFoundError(localId);
-    }
   } finally {
     db.close();
   }
@@ -579,6 +601,7 @@ async function runStartupGC(): Promise<{ orphanCaptures: number; orphanBlobs: nu
 export const captureStore = {
   create,
   update,
+  updateIf,
   get,
   listUnsynced,
   listByKind,

@@ -9,7 +9,7 @@ import { chatCompletion, type ChatMessage } from "../ai/provider.js";
 import { todoRepo, goalRepo } from "../db/repositories/index.js";
 import { safeParseJson } from "../lib/text-utils.js";
 import { buildDateAnchor } from "../lib/date-anchor.js";
-import { today as tzToday, daysLater as tzDaysLater, toLocalDate } from "../lib/tz.js";
+import { today as tzToday, daysLater as tzDaysLater, toLocalDate, resolveCalendarDate } from "../lib/tz.js";
 import { createTodoTool } from "../tools/definitions/create-todo.js";
 
 // ── Types ──────────────────────────────────────────────────────────────
@@ -447,6 +447,5 @@ function cleanActionPrefix(text: string): string {
 function resolveDate(dateStr: string): string | null {
   if (dateStr === "today") return tzToday();
   if (dateStr === "tomorrow") return tzDaysLater(1);
-  if (/^\d{4}-\d{2}-\d{2}/.test(dateStr)) return dateStr.split("T")[0];
-  return null;
+  return resolveCalendarDate(dateStr);
 }

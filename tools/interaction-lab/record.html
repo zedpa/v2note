@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>录入手感</title>
+  <link rel="stylesheet" href="/record.css">
+  <script type="module" src="/record.mjs"></script>
+</head>
+<body>
+  <main class="workspace">
+    <header class="heading">
+      <h1>录入手感</h1>
+      <p>本地模拟 · 无麦克风和上传</p>
+    </header>
+    <section class="preferences" aria-label="试调设置">
+      <fieldset class="segments">
+        <legend class="sr-only">手感</legend>
+        <label><input type="radio" name="mode" value="soft" checked><span>柔和</span></label>
+        <label><input type="radio" name="mode" value="crisp"><span>利落</span></label>
+        <label><input type="radio" name="mode" value="playful"><span>弹跳</span></label>
+      </fieldset>
+      <div class="switches">
+        <label><input id="sound" type="checkbox">音效</label>
+        <label><input id="haptics" type="checkbox" checked>触感</label>
+        <label><input id="reduced" type="checkbox">减少动态</label>
+      </div>
+    </section>
+    <section class="stage" id="stage" data-phase="idle" data-direction="none" aria-label="录入操作区">
+      <div class="idle-pane">
+        <h2>记下一件事</h2>
+        <p>轻点写字，按住录音</p>
+        <dl class="gesture-guide">
+          <div><dt>←</dt><dd>取消</dd></div>
+          <div><dt>↑</dt><dd>指令</dd></div>
+          <div><dt>→</dt><dd>锁定</dd></div>
+        </dl>
+      </div>
+      <div class="capture" id="capture" hidden>
+        <div class="timer">
+          <p id="capture-status"><i></i><span>模拟录音中</span></p>
+          <output id="duration" aria-label="录音时长">00:00</output>
+        </div>
+        <div class="wave" id="wave" aria-hidden="true"></div>
+        <div class="swipe-guide" id="swipe-guide" aria-hidden="true">
+          <span data-target="left">← 取消</span>
+          <span data-target="up">↑ 指令</span>
+          <span data-target="right">锁定 →</span>
+        </div>
+        <p class="release" id="release">松开继续</p>
+      </div>
+      <div class="dock">
+        <p class="result" id="result" role="status"></p>
+        <button type="button" class="fab" id="fab" aria-label="轻点文字输入，按住模拟录音">
+          <i class="mic" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="fab lock" id="pause" aria-label="暂停录音" hidden>
+          <i class="pause-icon" aria-hidden="true"></i>
+        </button>
+        <div class="locked-panel" id="locked-panel" hidden>
+          <button type="button" id="cancel"><b aria-hidden="true">×</b>取消</button>
+          <button type="button" id="resume"><b aria-hidden="true">▶</b>继续</button>
+          <button type="button" id="save"><b aria-hidden="true">✓</b>保存</button>
+        </div>
+      </div>
+      <dialog id="text-sheet" aria-labelledby="sheet-title">
+        <form id="text-form">
+          <div class="sheet-heading"><h2 id="sheet-title">文字输入</h2><button type="button" id="close-text" aria-label="关闭">×</button></div>
+          <label class="sr-only" for="note">记录内容</label>
+          <textarea id="note" placeholder="写下一句话…" rows="3" maxlength="500" required></textarea>
+          <div class="sheet-actions"><button type="button" id="start-locked">切换录音</button><button type="submit">完成</button></div>
+        </form>
+      </dialog>
+    </section>
+  </main>
+</body>
+</html>

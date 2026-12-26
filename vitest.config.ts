@@ -1,7 +1,22 @@
 import { defineConfig } from "vitest/config";
 import path from "path";
 
+const secretScanModules = new Set([
+  path.resolve(__dirname, "scripts/check-secrets.mjs"),
+  path.resolve(__dirname, "scripts/check-secrets.test.mjs"),
+]);
+
 export default defineConfig({
+  plugins: [{
+    name: "secret-scan-hashbang",
+    enforce: "pre",
+    transform(source, id) {
+      if (secretScanModules.has(path.normalize(id.split("?")[0])) && source.startsWith("#!")) {
+        // The module runner wraps the source, where a hashbang is no longer valid.
+        return source.replace(/^#!/, "//");
+      }
+    },
+  }],
   test: {
     globals: true,
     environment: "jsdom",

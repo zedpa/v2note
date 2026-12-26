@@ -5,6 +5,8 @@
 
 import { toast } from "sonner";
 
+export const UNDO_DURATION = 3500;
+
 interface UndoOptions {
   /** 显示文案，如 "已完成「找张总确认报价」" */
   message: string;
@@ -12,13 +14,17 @@ interface UndoOptions {
   onUndo: () => void | Promise<void>;
   /** Toast 持续时间（毫秒），默认 3500 */
   duration?: number;
+  label?: string;
+  onClose?: () => void;
 }
 
-export function showUndoToast({ message, onUndo, duration = 3500 }: UndoOptions): void {
-  toast(message, {
+export function showUndoToast({ message, onUndo, duration = UNDO_DURATION, label = "撤销", onClose }: UndoOptions) {
+  return toast(message, {
     duration,
+    onAutoClose: onClose,
+    onDismiss: onClose,
     action: {
-      label: "撤销",
+      label,
       onClick: () => {
         void onUndo();
       },

@@ -10,11 +10,8 @@ describe("use-audio-recorder — 动态 import 改造", () => {
 
   it("should_use_harmony_bridge_audio_when_harmony_platform", async () => {
     const mockStart = vi.fn().mockResolvedValue(undefined);
-    const mockStop = vi.fn().mockResolvedValue({
-      base64: "aGVsbG8=",
-      mimeType: "audio/aac",
-      duration: 5,
-    });
+    const mockStop = vi.fn().mockResolvedValue({ totalBytes: 5, duration: 5 });
+    const getData = vi.fn().mockResolvedValueOnce(btoa("he")).mockResolvedValueOnce(btoa("llo"));
     const mockRequestPerm = vi.fn().mockResolvedValue(true);
     const mockGetStatus = vi.fn().mockResolvedValue("idle");
 
@@ -23,6 +20,7 @@ describe("use-audio-recorder — 动态 import 改造", () => {
         requestPermission: mockRequestPerm,
         start: mockStart,
         stop: mockStop,
+        getData,
         getStatus: mockGetStatus,
       },
     };
@@ -44,10 +42,37 @@ describe("use-audio-recorder — 动态 import 改造", () => {
     });
 
     expect(mockStop).toHaveBeenCalled();
+    expect(getData.mock.calls).toEqual([[0, 5], [2, 3]]);
+    expect(recordingResult.mimeType).toBe("audio/pcm");
     expect(recordingResult.base64).toBe("aGVsbG8=");
     expect(result.current.isRecording).toBe(false);
 
     delete (window as any).__harmony_bridge__;
+  });
+
+  it("reassembles binary PCM across padded 32 KiB segments", async () => {
+    const bytes = "\x00\x80\xff\x10".repeat(17001);
+    const getData = vi.fn(async (offset: number, size: number) => btoa(bytes.slice(offset, offset + size)));
+    (window as any).__harmony_bridge__ = { audio: {
+      stop: async () => ({ duration: 2, totalBytes: bytes.length }), getData,
+    }};
+    const { useAudioRecorder } = await import("../use-audio-recorder");
+    const { result } = renderHook(() => useAudioRecorder());
+    await act(async () => {
+      expect((await result.current.stopRecording()).base64).toBe(btoa(bytes));
+    });
+    expect(getData.mock.calls).toEqual([[0, 32768], [32768, 32768], [65536, bytes.length - 65536]]);
+  });
+
+  it.each(["", btoa("abc")])("rejects empty and oversized PCM fragments (%s)", async fragment => {
+    (window as any).__harmony_bridge__ = { audio: {
+      stop: async () => ({ duration: 1, totalBytes: 2 }), getData: async () => fragment,
+    }};
+    const { useAudioRecorder } = await import("../use-audio-recorder");
+    const { result } = renderHook(() => useAudioRecorder());
+    await act(async () => {
+      await expect(result.current.stopRecording()).rejects.toThrow();
+    });
   });
 
   it("should_throw_when_harmony_permission_denied", async () => {

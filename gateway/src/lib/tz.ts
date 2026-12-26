@@ -64,6 +64,24 @@ export function toLocalDate(d: Date | string | number | null | undefined): strin
   return format(new TZDate(d.getTime(), APP_TZ), "yyyy-MM-dd");
 }
 
+/** Resolve a calendar day or ISO-style timestamp used in a date filter. */
+export function resolveCalendarDate(input: string): string | null {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00))?)?$/i.exec(input);
+  if (!match || match[0] !== input || match[1].startsWith("0000")) return null;
+
+  const [, date, zone] = match;
+  const midnight = `${date}T00:00:00.000Z`;
+  const day = new Date(midnight);
+  if (!Number.isFinite(day.getTime()) || day.toISOString() !== midnight) return null;
+  if (!zone) return date;
+
+  const timestamp = Date.parse(input);
+  if (!Number.isFinite(timestamp)) return null;
+  const year = new TZDate(timestamp, APP_TZ).getFullYear();
+  if (year < 1 || year > 9999) return null;
+  return toLocalDate(timestamp);
+}
+
 /**
  * 任意 Date/ISO string 转本地日期时间 "YYYY-MM-DD HH:mm"。
  * 用于返回给 AI 的人类可读时间（避免 AI 误读 UTC 日期）。

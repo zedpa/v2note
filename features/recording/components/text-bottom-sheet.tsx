@@ -5,11 +5,15 @@ import { Send, Mic, Paperclip, Camera, Image, FileText, Link, X, Quote } from "l
 import { cn } from "@/lib/utils";
 import { executeCommand, getCommandDefs } from "@/features/commands/lib/registry";
 import type { CommandContext } from "@/features/commands/lib/registry";
-import { createManualNote } from "@/features/notes/lib/manual-note";
+import { notifyTextCaptureChanged, saveTextCapture, sendTodoTextCapture } from "@/features/capture/lib/text-capture";
 import { emit } from "@/features/recording/lib/events";
 import { fabNotify } from "@/shared/lib/fab-notify";
 import { api } from "@/shared/lib/api";
 import { startAiPipeline, renewAiPipeline } from "@/shared/lib/ai-processing";
+import { getCurrentUser } from "@/shared/lib/auth";
+import { canProcessCaptureInCloud, readCaptureCloudChoice, saveCaptureCloudChoice } from "@/shared/lib/capture-cloud-choice";
+import { captureStore, type CaptureRecord } from "@/shared/lib/capture-store";
+import { triggerSync } from "@/shared/lib/sync-orchestrator";
 
 /** 可用技能定义（用于技能面板） */
 const AVAILABLE_SKILLS = [
@@ -23,6 +27,7 @@ const AVAILABLE_SKILLS = [
 interface TextBottomSheetProps {
   open: boolean;
   onClose: () => void;
+  recordingConsentCapture?: CaptureRecord | null;
   onStartReview?: (dateRange: { start: string; end: string }) => void;
   onCommandMode?: (text: string) => void;
   onSkillSelect?: (skillName: string) => void;
@@ -30,7 +35,7 @@ interface TextBottomSheetProps {
   activeNotebook?: string | null;
   /** Called when mic button is tapped — closes sheet and starts recording */
   onRecordPress?: () => void;
-  /** 当前页面上下文，待办页时文字输入走 gateway process pipeline */
+  /** 当前页面上下文 */
   sourceContext?: "todo" | "timeline" | "chat" | "review";
 }
 
@@ -49,8 +54,8 @@ function fileToBase64(file: File): Promise<string> {
 export function TextBottomSheet({
   open,
   onClose,
+  recordingConsentCapture,
   onStartReview,
-  onCommandMode,
   onSkillSelect,
   commandContext,
   activeNotebook,
@@ -66,6 +71,14 @@ export function TextBottomSheet({
   const [detectedUrl, setDetectedUrl] = useState<string | null>(null);
   const [attachment, setAttachment] = useState<{ name: string; file: File } | null>(null);
   const [isPasted, setIsPasted] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [firstCapture, setFirstCapture] = useState<CaptureRecord | null>(null);
+  const consentCapture = firstCapture ?? (
+    recordingConsentCapture?.userId === getCurrentUser()?.id ? recordingConsentCapture : null
+  );
+  const submissionRef = useRef(false);
+  const backdropPressedRef = useRef(false);
+  const userRef = useRef(getCurrentUser()?.id ?? null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -95,18 +108,31 @@ export function TextBottomSheet({
     };
   }, [open]);
 
-  // Clear state when closed
+  // 收起输入面板时保留草稿，且切换账号时不显示上一账号的输入。
   useEffect(() => {
     if (!open) {
-      setText("");
       setSuggestions([]);
       setShowActions(false);
       setShowSkillPanel(false);
-      setDetectedUrl(null);
-      setAttachment(null);
-      setIsPasted(false);
+      setFirstCapture(null);
+      backdropPressedRef.current = false;
     }
   }, [open]);
+
+  useEffect(() => {
+    const onUserChange = () => {
+      const userId = getCurrentUser()?.id ?? null;
+      if (userId === userRef.current) return;
+      userRef.current = userId;
+      setText("");
+      setIsPasted(false);
+      setAttachment(null);
+      setFirstCapture(null);
+      setSaveError(null);
+    };
+    window.addEventListener("auth:user-changed", onUserChange);
+    return () => window.removeEventListener("auth:user-changed", onUserChange);
+  }, []);
 
   // Command suggestions
   useEffect(() => {
@@ -139,6 +165,7 @@ export function TextBottomSheet({
   const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     setText(value);
+    setSaveError(null);
 
     // "/" alone → 打开技能面板
     if (/^\/\s*$/.test(value)) {
@@ -158,21 +185,29 @@ export function TextBottomSheet({
 
   const handleSubmit = useCallback(async () => {
     const trimmed = text.trim();
+    const userId = getCurrentUser()?.id ?? null;
+    if (submitting || submissionRef.current || userId !== userRef.current || consentCapture) return;
+    setSaveError(null);
 
     // Handle attachment upload
     if (attachment) {
+      const grant = readCaptureCloudChoice(userId)?.grant ?? null;
+      if (!userId || !grant) {
+        setSaveError("请先在设置中允许云端处理，再上传附件");
+        return;
+      }
       setSubmitting(true);
-      onClose();
       const pid = startAiPipeline();
       try {
         const base64 = await fileToBase64(attachment.file);
+        if (getCurrentUser()?.id !== userId || !canProcessCaptureInCloud(userId, grant)) return;
         const isImage = attachment.file.type.startsWith("image/");
         if (isImage) {
           await api.post("/api/v1/ingest", {
             type: "image",
             file_base64: base64,
             source_type: "material",
-          });
+          }, userId);
           fabNotify.info("图片已收录");
         } else {
           await api.post("/api/v1/ingest", {
@@ -181,20 +216,26 @@ export function TextBottomSheet({
             filename: attachment.name,
             mimeType: attachment.file.type,
             source_type: "material",
-          });
+          }, userId);
           fabNotify.info(`${attachment.name} 已收录`);
         }
         renewAiPipeline(pid); // 后台 digest 可能还在跑
         emit("recording:processed");
+        if (getCurrentUser()?.id === userId) {
+          setText("");
+          setAttachment(null);
+          setIsPasted(false);
+          onClose();
+        }
       } catch {
-        fabNotify.error("上传失败");
+        if (getCurrentUser()?.id === userId) setSaveError("上传失败，请重试");
       } finally {
         setSubmitting(false);
       }
       return;
     }
 
-    if (!trimmed || submitting) return;
+    if (!trimmed) return;
 
     // "/" alone → 打开技能面板
     if (/^\/\s*$/.test(trimmed) || trimmed === "/") {
@@ -215,81 +256,114 @@ export function TextBottomSheet({
       return;
     }
 
-    // 待办页：文字走 gateway process pipeline（和录音同路径）
-    if (sourceContext === "todo") {
-      setText("");
-      onClose();
-      try {
-        const { getGatewayClient } = await import("@/features/chat/lib/gateway-client");
-        const client = getGatewayClient();
-        client.send({
-          type: "process",
-          payload: { text: trimmed, sourceContext: "todo" },
-        });
-      } catch (err: unknown) {
-        // M5（fix-cold-resume-silent-loss §5.3）：捕获路径禁用"发送失败"阻塞文案。
-        // todo_free_text 的本地落地由后续 spec 展开；此处仅静默记录不打扰用户。
-        console.warn("[text-bottom-sheet] gateway process dispatch failed:", err);
-      }
-      return;
-    }
-
-    // 粘贴内容 → 标记为摘录（material）
-    if (isPasted) {
-      setSubmitting(true);
+    const context = sourceContext === "todo" ? "todo" : "diary";
+    submissionRef.current = true;
+    setSubmitting(true);
+    try {
+      const saved = await saveTextCapture(text, context, activeNotebook ?? null, isPasted, userId);
+      if ((getCurrentUser()?.id ?? null) !== userId) return;
       setText("");
       setIsPasted(false);
-      onClose();
-      const pid = startAiPipeline();
-      try {
-        await api.post("/api/v1/ingest", {
-          type: "text",
-          content: trimmed,
-          source_type: "material",
-        });
-        fabNotify.success("摘录已保存");
-        renewAiPipeline(pid);
-        emit("recording:processed");
-      } catch (err: any) {
-        fabNotify.error(`保存失败: ${err.message}`);
-      } finally {
-        setSubmitting(false);
+      if (userId && !readCaptureCloudChoice(userId)) {
+        textareaRef.current?.blur();
+        setFirstCapture(saved);
+        return;
       }
-      return;
-    }
-
-    // Normal text → create manual note
-    setSubmitting(true);
-    setText("");
-    onClose();
-    const pid = startAiPipeline();
-    try {
-      await createManualNote({ content: trimmed, useAi: true, notebook: activeNotebook ?? undefined });
-      fabNotify.success("已保存");
-      renewAiPipeline(pid); // 后台 process + digest + todo 投影还在跑
-      emit("recording:processed");
-    } catch (err: any) {
-      fabNotify.error(`保存失败: ${err.message}`);
+      const cloudAllowed = canProcessCaptureInCloud(userId, saved.textCapture?.cloudGrant ?? null);
+      if (context === "todo") {
+        fabNotify.success("原文已保存在本机，可在日记查看");
+        if (userId && cloudAllowed) void sendTodoTextCapture(saved.localId, userId).catch(() => {
+          if (getCurrentUser()?.id === userId) fabNotify.error("待办处理状态未更新，请在日记查看原文");
+        });
+      } else {
+        fabNotify.success("已保存在本机");
+      }
+      onClose();
+    } catch {
+      if ((getCurrentUser()?.id ?? null) === userId) {
+        setSaveError("本机保存失败，原文仍在输入框，可重试");
+      }
     } finally {
+      submissionRef.current = false;
       setSubmitting(false);
     }
-  }, [text, submitting, attachment, isPasted, commandContext, onStartReview, onClose, onCommandMode, activeNotebook]);
+  }, [text, submitting, attachment, isPasted, commandContext, onStartReview, onClose, activeNotebook, sourceContext, consentCapture]);
+
+  const chooseCloudProcessing = async (mode: "local" | "cloud") => {
+    const userId = getCurrentUser()?.id;
+    if (!consentCapture || !userId || consentCapture.userId !== userId || submissionRef.current) return;
+    submissionRef.current = true;
+    setSubmitting(true);
+    setSaveError(null);
+    try {
+      const grant = saveCaptureCloudChoice(userId, mode);
+      if (grant) {
+        const applied = await captureStore.updateIf(consentCapture.localId, (record) => {
+          if (getCurrentUser()?.id !== userId || record.userId !== userId) return null;
+          if (record.textCapture) return { textCapture: { ...record.textCapture, cloudGrant: grant } };
+          if (record.recordingCloudGrant !== undefined) return { recordingCloudGrant: grant };
+          return null;
+        });
+        if (!applied) return;
+        notifyTextCaptureChanged(consentCapture.localId);
+        if (consentCapture.textCapture?.context === "todo") {
+          void sendTodoTextCapture(consentCapture.localId, userId).catch(() => {
+            if (getCurrentUser()?.id === userId) fabNotify.error("待办处理状态未更新，请在日记查看原文");
+          });
+        } else {
+          triggerSync();
+        }
+      }
+      if (getCurrentUser()?.id !== userId) return;
+      fabNotify.success(consentCapture.textCapture?.context === "todo"
+        ? "原文已保存在本机，可在日记查看"
+        : "已保存在本机");
+      setFirstCapture(null);
+      onClose();
+    } catch {
+      if (getCurrentUser()?.id === userId) setSaveError("原文已保存在本机，云端处理设置保存失败，可重试");
+    } finally {
+      submissionRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey) return;
+
+    // Some IMEs report key code 229 without setting isComposing.
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+
+    event.preventDefault();
+    handleSubmit();
+  };
 
   const handleImportUrl = useCallback(() => {
-    if (!detectedUrl) return;
+    if (!detectedUrl || submitting) return;
+    const userId = getCurrentUser()?.id ?? null;
+    if (!userId || !readCaptureCloudChoice(userId)?.grant) {
+      setSaveError("请先在设置中允许云端处理，再导入链接");
+      return;
+    }
     setSubmitting(true);
-    onClose();
     const pid = startAiPipeline();
     api
-      .post("/api/v1/ingest", { type: "url", content: detectedUrl, source_type: "material" })
+      .post("/api/v1/ingest", { type: "url", content: detectedUrl, source_type: "material" }, userId)
       .then(() => {
         fabNotify.info("链接已收录");
         renewAiPipeline(pid);
         emit("recording:processed");
+        if (getCurrentUser()?.id === userId) {
+          setText("");
+          setIsPasted(false);
+          onClose();
+        }
       })
-      .catch(() => fabNotify.error("链接提取失败"))
+      .catch(() => {
+        if (getCurrentUser()?.id === userId) setSaveError("链接提取失败，可重试");
+      })
       .finally(() => setSubmitting(false));
-  }, [detectedUrl, onClose]);
+  }, [detectedUrl, onClose, submitting]);
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -309,7 +383,13 @@ export function TextBottomSheet({
       {open && (
         <div
           className="fixed inset-0 z-40 bg-black/20"
-          onClick={onClose}
+          onPointerDown={() => { backdropPressedRef.current = true; }}
+          onPointerCancel={() => { backdropPressedRef.current = false; }}
+          onClick={() => {
+            const wasPressed = backdropPressedRef.current;
+            backdropPressedRef.current = false;
+            if (wasPressed && !submissionRef.current && !submitting) onClose();
+          }}
         />
       )}
 
@@ -401,6 +481,23 @@ export function TextBottomSheet({
         </div>
 
         <div className="px-4 pt-1 pb-4 pb-safe">
+          {consentCapture ? (
+            <div aria-labelledby="text-cloud-consent-title" data-testid="text-cloud-consent" className="space-y-3">
+              <h2 id="text-cloud-consent-title" className="text-base font-semibold">云端处理</h2>
+              <p className="text-sm text-muted-foreground">
+                {consentCapture.textCapture ? "原文" : "录音"}已保存在本机。允许后将发送这条和今后的新录入，用于整理日记、识别待办或转写录音。可在设置中更改。
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={submitting} onClick={() => void chooseCloudProcessing("local")} className="min-h-12 px-3 rounded-xl bg-secondary text-sm">
+                  仅保存在本机
+                </button>
+                <button type="button" disabled={submitting} onClick={() => void chooseCloudProcessing("cloud")} className="min-h-12 px-3 rounded-xl bg-primary text-primary-foreground text-sm">
+                  允许云端处理
+                </button>
+              </div>
+            </div>
+          ) : (
+          <>
           {/* Skill panel — "/" 触发 */}
           {showSkillPanel && (
             <div className="mb-3">
@@ -509,12 +606,8 @@ export function TextBottomSheet({
               value={text}
               onChange={handleInput}
               onPaste={handlePaste}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSubmit();
-                }
-              }}
+              onKeyDown={handleKeyDown}
+              readOnly={submitting}
               placeholder="写点什么... 或输入 /命令"
               rows={1}
               className="flex-1 bg-transparent resize-none text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/40 max-h-40 py-1"
@@ -527,6 +620,8 @@ export function TextBottomSheet({
                 type="button"
                 onClick={handleSubmit}
                 disabled={submitting}
+                aria-label="发送"
+                data-testid="text-capture-send"
                 className={cn(
                   "flex items-center justify-center w-9 h-9 rounded-full shrink-0 transition-colors",
                   "bg-primary text-primary-foreground",
@@ -547,6 +642,9 @@ export function TextBottomSheet({
               </button>
             )}
           </div>
+          </>
+          )}
+          {saveError && <p role="alert" className="mt-2 text-sm text-destructive">{saveError}</p>}
         </div>
       </div>
       )}

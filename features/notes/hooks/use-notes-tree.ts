@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useCallback } from "react";
 import type { NoteItem, Review } from "@/shared/lib/types";
+import { calendarDateParts, getCalendarWeek, parseCalendarDate, timestampToLocalCalendarDate, toLocalCalendarDate } from "@/shared/lib/calendar-date";
 
 export interface TreeDay {
   date: string; // "2026-02-05"
@@ -33,39 +34,6 @@ export interface TreeYear {
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
-function getISOWeekNumber(d: Date): number {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  return Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-}
-
-function getWeekRange(d: Date): { start: string; end: string } {
-  const day = d.getDay();
-  const mondayOffset = day === 0 ? 6 : day - 1;
-  const monday = new Date(d);
-  monday.setDate(d.getDate() - mondayOffset);
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  return {
-    start: toDateStr(monday),
-    end: toDateStr(sunday),
-  };
-}
-
-function toDateStr(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function getMonthRange(year: number, month: number): { start: string; end: string } {
-  const first = new Date(year, month - 1, 1);
-  const last = new Date(year, month, 0);
-  return { start: toDateStr(first), end: toDateStr(last) };
-}
-
 function buildTree(
   notes: NoteItem[],
   reviewMap: Map<string, Review>,
@@ -73,10 +41,11 @@ function buildTree(
   const yearMap = new Map<number, Map<number, Map<string, NoteItem[]>>>();
 
   for (const note of notes) {
-    const dt = new Date(note.created_at);
-    const year = dt.getFullYear();
-    const month = dt.getMonth() + 1;
-    const dateStr = toDateStr(dt);
+    const dateStr = timestampToLocalCalendarDate(note.created_at);
+    if (!dateStr) continue;
+    const dt = parseCalendarDate(dateStr);
+    if (!dt) continue;
+    const { year, month } = calendarDateParts(dt);
 
     if (!yearMap.has(year)) yearMap.set(year, new Map());
     const monthMap = yearMap.get(year)!;
@@ -96,9 +65,9 @@ function buildTree(
       const weekMap = new Map<number, { weekNum: number; startDate: string; endDate: string; days: Map<string, NoteItem[]> }>();
 
       for (const [dateStr, dayNotes] of dayMap) {
-        const dt = new Date(dateStr + "T12:00:00");
-        const weekNum = getISOWeekNumber(dt);
-        const { start, end } = getWeekRange(dt);
+        const dt = parseCalendarDate(dateStr);
+        if (!dt) continue;
+        const { weekNum, start, end } = getCalendarWeek(dt);
 
         if (!weekMap.has(weekNum)) {
           weekMap.set(weekNum, { weekNum, startDate: start, endDate: end, days: new Map() });
@@ -110,11 +79,13 @@ function buildTree(
       for (const [, weekData] of weekMap) {
         const days: TreeDay[] = [];
         for (const [dateStr, dayNotes] of weekData.days) {
-          const dt = new Date(dateStr + "T12:00:00");
+          const dt = parseCalendarDate(dateStr);
+          if (!dt) continue;
+          const { day, weekday } = calendarDateParts(dt);
           days.push({
             date: dateStr,
-            dayOfMonth: dt.getDate(),
-            weekday: WEEKDAYS[dt.getDay()],
+            dayOfMonth: day,
+            weekday: WEEKDAYS[weekday],
             notes: dayNotes.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()),
             review: reviewMap.get(`daily:${dateStr}`),
           });
@@ -131,7 +102,7 @@ function buildTree(
       }
       weeks.sort((a, b) => b.startDate.localeCompare(a.startDate));
 
-      const { start: mStart, end: mEnd } = getMonthRange(year, month);
+      const mStart = `${year}-${String(month).padStart(2, "0")}-01`;
       months.push({
         month,
         weeks,
@@ -161,12 +132,12 @@ export function useNotesTree(
     const now = new Date();
     const y = now.getFullYear();
     const m = now.getMonth() + 1;
-    const wn = getISOWeekNumber(now);
-    const d = toDateStr(now);
+    const d = toLocalCalendarDate(now);
+    const day = parseCalendarDate(d);
     const init = new Map<string, boolean>();
     init.set(String(y), true);
     init.set(`${y}-${m}`, true);
-    init.set(`${y}-W${wn}`, true);
+    if (day) init.set(`${y}-W${getCalendarWeek(day).weekNum}`, true);
     init.set(d, true);
     return init;
   });
